@@ -1,26 +1,202 @@
 @import "tailwindcss";
 
+@theme {
+  --color-bp-bg: #0a0f14;
+  --color-bp-panel: #070c10;
+  --color-bp-raise: #0e151c;
+  --color-bp-line: #1e3540;
+  --color-bp-line-soft: #16262e;
+  --color-bp-accent: #9ccbe4;
+  --color-bp-accent-dim: #4d6472;
+  --color-bp-text: #dff0f8;
+  --color-bp-chord: #cfe6f2;
+  --color-bp-muted: #5c7787;
+  --color-bp-section: #6f9bb5;
+  --color-bp-danger: #d98a72;
+
+  --font-mono: var(--font-plex-mono), ui-monospace, "Consolas", monospace;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--color-bp-bg);
+  color: var(--color-bp-text);
+  font-family: var(--font-mono);
+  /* The blueprint lattice — chrome only. Chart panels sit flat on top of it. */
+  background-image:
+    linear-gradient(rgba(96, 165, 205, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 165, 205, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(156, 203, 228, 0.25);
+}
+
+/* ─── structure ───────────────────────────────────────────── */
+
+.bp-frame {
+  border: 1px solid var(--color-bp-line);
+  background: rgba(10, 15, 20, 0.88);
+}
+
+/* Flat inset — the one surface with no lattice behind it, so chords read clean. */
+.bp-panel {
+  border: 1px solid var(--color-bp-line-soft);
+  background: var(--color-bp-panel);
+}
+
+.bp-rule {
+  border: 0;
+  border-top: 1px solid var(--color-bp-line-soft);
+}
+
+/* ─── type ────────────────────────────────────────────────── */
+
+.bp-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-bp-muted);
+}
+
+.bp-section-name {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-bp-section);
+  margin-bottom: 6px;
+}
+
+.bp-section-name::before {
+  content: "── ";
+  opacity: 0.5;
+}
+
+.bp-row {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.85;
+  letter-spacing: 0.03em;
+  color: var(--color-bp-chord);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* ─── controls ────────────────────────────────────────────── */
+
+.bp-input,
+.bp-select,
+.bp-textarea {
+  width: 100%;
+  background: var(--color-bp-panel);
+  border: 1px solid var(--color-bp-line);
+  color: var(--color-bp-text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  padding: 9px 11px;
+  outline: none;
+  transition:
+    border-color 0.13s,
+    box-shadow 0.13s;
+}
+
+.bp-input::placeholder,
+.bp-textarea::placeholder {
+  color: #3d5462;
+}
+
+.bp-input:focus,
+.bp-select:focus,
+.bp-textarea:focus {
+  border-color: var(--color-bp-accent);
+  box-shadow: 0 0 0 1px rgba(156, 203, 228, 0.22);
+}
+
+.bp-textarea {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  resize: vertical;
+  line-height: 1.85;
+}
+
+.bp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--color-bp-line);
+  background: transparent;
+  color: #8fb6cb;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition:
+    border-color 0.13s,
+    color 0.13s,
+    background 0.13s;
+  white-space: nowrap;
+}
+
+.bp-btn:hover:not(:disabled) {
+  border-color: var(--color-bp-accent);
+  color: var(--color-bp-accent);
+  background: rgba(156, 203, 228, 0.06);
+}
+
+.bp-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bp-btn-primary {
+  border-color: var(--color-bp-accent);
+  color: var(--color-bp-bg);
+  background: var(--color-bp-accent);
+  font-weight: 600;
+}
+
+.bp-btn-primary:hover:not(:disabled) {
+  background: #b6dbef;
+  border-color: #b6dbef;
+  color: var(--color-bp-bg);
+}
+
+.bp-btn-danger:hover:not(:disabled) {
+  border-color: var(--color-bp-danger);
+  color: var(--color-bp-danger);
+  background: rgba(217, 138, 114, 0.07);
+}
+
+/* Dashed callout — the key is the one thing you read across a dark room. */
+.bp-key {
+  border: 1px dashed var(--color-bp-accent);
+  background: rgba(96, 165, 205, 0.08);
+  color: var(--color-bp-accent);
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 600;
+  padding: 7px 16px;
+  text-align: center;
+  min-width: 58px;
+}
+
+.bp-link {
+  color: var(--color-bp-accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.13s;
+}
+
+.bp-link:hover {
+  border-bottom-color: var(--color-bp-accent);
 }

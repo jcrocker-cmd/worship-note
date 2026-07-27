@@ -1,0 +1,231 @@
+import { asc, eq, inArray, sql } from "drizzle-orm";
+import { lineupEntries, lineups, songs } from "@/db/schema";
+import type { Db } from "@/lib/db";
+import type { Lineup, LineupSummary, Section, Song } from "@/lib/types";
+
+/**
+ * All database access lives here so the route handlers stay thin and the same
+ * functions can be exercised in tests against a local SQLite file.
+ */
+
+type SongInput = Omit<Song, "id">;
+
+function toSong(row: typeof songs.$inferSelect): Song {
+  return {
+    id: row.id,
+    title: row.title,
+    artist: row.artist,
+    originalKey: row.originalKey,
+    timeSignature: row.timeSignature,
+    sections: row.sections as Section[],
+  };
+}
+
+/** Trim and default the client payload; returns null when required fields are missing. */
+export function normaliseSong(body: unknown): SongInput | null {
+  const b = body as Partial<Song> | null;
+  if (!b) return null;
+
+  const title = String(b.title ?? "").trim();
+  const originalKey = String(b.originalKey ?? "").trim();
+  if (!title || !originalKey) return null;
+
+  const sections = Array.isArray(b.sections) ? b.sections : [];
+  return {
+    title,
+    artist: String(b.artist ?? "").trim(),
+    originalKey,
+    timeSignature: String(b.timeSignature ?? "4/4").trim() || "4/4",
+    sections: sections.map((s) => ({
+      name: String(s?.name ?? ""),
+      rows: Array.isArray(s?.rows) ? s.rows.map((r) => String(r)) : [],
+    })),
+  };
+}
+
+export async function listSongs(db: Db): Promise<Song[]> {
+  const rows = await db.select().from(songs).orderBy(asc(songs.title));
+  return rows.map(toSong);
+}
+
+export async function getSong(db: Db, id: number): Promise<Song | null> {
+  const [row] = await db.select().from(songs).where(eq(songs.id, id)).limit(1);
+  return row ? toSong(row) : null;
+}
+
+export async function createSong(db: Db, input: SongInput): Promise<Song> {
+  const [row] = await db.insert(songs).values(input).returning();
+  return toSong(row);
+}
+
+export async function updateSong(
+  db: Db,
+  id: number,
+  input: SongInput,
+): Promise<Song | null> {
+  const [row] = await db
+    .update(songs)
+    .set({ ...input, updatedAt: new Date() })
+    .where(eq(songs.id, id))
+    .returning();
+  return row ? toSong(row) : null;
+}
+
+/** FK cascade removes the song from every lineup — no manual cleanup needed. */
+export async function deleteSong(db: Db, id: number): Promise<boolean> {
+  const rows = await db.delete(songs).where(eq(songs.id, id)).returning({
+    id: songs.id,
+  });
+  return rows.length > 0;
+}
+
+export async function listLineups(db: Db): Promise<LineupSummary[]> {
+  const rows = await db
+    .select({
+      id: lineups.id,
+      name: lineups.name,
+      date: lineups.date,
+      leader: lineups.leader,
+      songCount: sql<number>`count(${lineupEntries.id})`,
+    })
+    .from(lineups)
+    .leftJoin(lineupEntries, eq(lineupEntries.lineupId, lineups.id))
+    .groupBy(lineups.id)
+    .orderBy(sql`${lineups.date} desc`);
+
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    date: r.date.toISOString(),
+    leader: r.leader,
+    songCount: Number(r.songCount),
+  }));
+}
+
+export async function getLineup(db: Db, id: number): Promise<Lineup | null> {
+  const [head] = await db
+    .select()
+    .from(lineups)
+    .where(eq(lineups.id, id))
+    .limit(1);
+  if (!head) return null;
+
+  const rows = await db
+    .select({ entry: lineupEntries, song: songs })
+    .from(lineupEntries)
+    .innerJoin(songs, eq(songs.id, lineupEntries.songId))
+    .where(eq(lineupEntries.lineupId, id))
+    .orderBy(asc(lineupEntries.position));
+
+  return {
+    id: head.id,
+    name: head.name,
+    date: head.date.toISOString(),
+    leader: head.leader,
+    entries: rows.map((r) => ({ song: toSong(r.song), key: r.entry.key })),
+  };
+}
+
+interface LineupInput {
+  name: string;
+  date: string;
+  leader: string;
+  entries: { songId: number; key: string }[];
+}
+
+/** Shapes a client payload, tolerating entries sent as either an id or a populated song. */
+export function normaliseLineup(body: unknown): LineupInput | null {
+  const b = body as Partial<Lineup> | null;
+  if (!b) return null;
+
+  const name = String(b.name ?? "").trim();
+  if (!name) return null;
+
+  const rawEntries = Array.isArray(b.entries) ? b.entries : [];
+  const entries = rawEntries
+    .map((e) => {
+      const raw = e?.song as unknown;
+      const songId =
+        typeof raw === "number"
+          ? raw
+          : Number((raw as { id?: number } | null)?.id);
+      return { songId, key: String(e?.key ?? "") };
+    })
+    .filter((e) => Number.isInteger(e.songId) && e.songId > 0);
+
+  const parsed = b.date ? new Date(b.date) : new Date();
+  return {
+    name,
+    date: (isNaN(parsed.getTime()) ? new Date() : parsed).toISOString(),
+    leader: String(b.leader ?? "").trim(),
+    entries,
+  };
+}
+
+export async function createLineup(db: Db, input: LineupInput) {
+  const [row] = await db
+    .insert(lineups)
+    .values({
+      name: input.name,
+      date: new Date(input.date),
+      leader: input.leader,
+    })
+    .returning();
+  await replaceEntries(db, row.id, input.entries);
+  return getLineup(db, row.id);
+}
+
+export async function updateLineup(
+  db: Db,
+  id: number,
+  input: LineupInput,
+): Promise<Lineup | null> {
+  const [row] = await db
+    .update(lineups)
+    .set({
+      name: input.name,
+      date: new Date(input.date),
+      leader: input.leader,
+      updatedAt: new Date(),
+    })
+    .where(eq(lineups.id, id))
+    .returning({ id: lineups.id });
+  if (!row) return null;
+
+  await replaceEntries(db, id, input.entries);
+  return getLineup(db, id);
+}
+
+export async function deleteLineup(db: Db, id: number): Promise<boolean> {
+  const rows = await db.delete(lineups).where(eq(lineups.id, id)).returning({
+    id: lineups.id,
+  });
+  return rows.length > 0;
+}
+
+/**
+ * The set is always sent whole, so replacing is simpler and safer than diffing.
+ * Entries referencing a song that no longer exists are dropped rather than
+ * failing the whole save.
+ */
+async function replaceEntries(
+  db: Db,
+  lineupId: number,
+  entries: { songId: number; key: string }[],
+) {
+  await db.delete(lineupEntries).where(eq(lineupEntries.lineupId, lineupId));
+  if (entries.length === 0) return;
+
+  const ids = [...new Set(entries.map((e) => e.songId))];
+  const existing = await db
+    .select({ id: songs.id })
+    .from(songs)
+    .where(inArray(songs.id, ids));
+  const valid = new Set(existing.map((s) => s.id));
+
+  const rows = entries
+    .filter((e) => valid.has(e.songId))
+    .map((e, i) => ({ lineupId, songId: e.songId, position: i, key: e.key }));
+
+  if (rows.length > 0) await db.insert(lineupEntries).values(rows);
+}

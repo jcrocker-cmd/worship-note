@@ -1,0 +1,364 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import dynamic from "next/dynamic";
+import KeySelector from "@/components/KeySelector";
+import ChartView from "@/components/chart/ChartView";
+import { transposeSections } from "@/lib/chords";
+import { errorMessage } from "@/lib/errors";
+import { readJson } from "@/lib/apiClient";
+import type { Lineup, LineupEntry, Song } from "@/lib/types";
+
+// react-pdf pulls in a large browser-only bundle — keep it out of SSR.
+const LineupPDFLink = dynamic(
+  () => import("@/components/pdf/LineupPDFLink"),
+  {
+    ssr: false,
+    loading: () => <span className="bp-btn opacity-50">PDF…</span>,
+  },
+);
+
+export default function LineupBuilder({ lineupId }: { lineupId: string }) {
+  const router = useRouter();
+
+  const [lineup, setLineup] = useState<Lineup | null>(null);
+  const [library, setLibrary] = useState<Song[]>([]);
+  const [picker, setPicker] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [lineupRes, songsRes] = await Promise.all([
+          fetch(`/api/lineups/${lineupId}`),
+          fetch("/api/songs"),
+        ]);
+        const lineupData = await readJson<{ lineup: Lineup }>(lineupRes);
+        const songsData = await readJson<{ songs: Song[] }>(songsRes);
+
+        if (!lineupRes.ok || !lineupData.ok) {
+          setError(lineupData.error ?? "Failed to load lineup.");
+          return;
+        }
+        // Drop entries whose song was deleted out from under us.
+        setLineup({
+          ...lineupData.lineup,
+          entries: (lineupData.lineup.entries as LineupEntry[]).filter(
+            (e) => e.song,
+          ),
+        });
+        if (songsRes.ok && songsData.ok) setLibrary(songsData.songs);
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [lineupId]);
+
+  const available = useMemo(() => {
+    const q = picker.trim().toLowerCase();
+    if (!q) return [];
+    const chosen = new Set(lineup?.entries.map((e) => e.song?.id) ?? []);
+    return library
+      .filter((s) => !chosen.has(s.id))
+      .filter(
+        (s) =>
+          s.title.toLowerCase().includes(q) ||
+          s.artist.toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [picker, library, lineup]);
+
+  const patch = (fields: Partial<Lineup>) =>
+    setLineup((l) => (l ? { ...l, ...fields } : l));
+
+  const addSong = (song: Song) => {
+    setPicker("");
+    setLineup((l) =>
+      l
+        ? { ...l, entries: [...l.entries, { song, key: song.originalKey }] }
+        : l,
+    );
+  };
+
+  const patchEntry = (i: number, fields: Partial<LineupEntry>) =>
+    setLineup((l) =>
+      l
+        ? {
+            ...l,
+            entries: l.entries.map((e, j) =>
+              j === i ? { ...e, ...fields } : e,
+            ),
+          }
+        : l,
+    );
+
+  const moveEntry = (i: number, delta: number) =>
+    setLineup((l) => {
+      if (!l) return l;
+      const target = i + delta;
+      if (target < 0 || target >= l.entries.length) return l;
+      const entries = [...l.entries];
+      [entries[i], entries[target]] = [entries[target], entries[i]];
+      return { ...l, entries };
+    });
+
+  const removeEntry = (i: number) =>
+    setLineup((l) =>
+      l ? { ...l, entries: l.entries.filter((_, j) => j !== i) } : l,
+    );
+
+  const save = async () => {
+    if (!lineup) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/lineups/${lineupId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(lineup),
+      });
+      const data = await readJson(res);
+      if (!res.ok || !data.ok) {
+        setError(data.error ?? res.statusText);
+        return;
+      }
+      setNotice("Saved.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!lineup) return;
+    if (!confirm(`Delete "${lineup.name}"? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`/api/lineups/${lineupId}`, { method: "DELETE" });
+      const data = await readJson(res);
+      if (!res.ok || !data.ok) {
+        setError(data.error ?? res.statusText);
+        return;
+      }
+      router.push("/lineups");
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  if (loading) return <p className="bp-label">LOADING…</p>;
+
+  if (error && !lineup) {
+    return (
+      <div>
+        <Link href="/lineups" className="bp-label bp-link">
+          ← LINEUPS
+        </Link>
+        <div className="bp-frame border-bp-danger/50 text-bp-danger mt-4 px-4 py-3 text-[13px]">
+          {error}
+        </div>
+      </div>
+    );
+  }
+
+  if (!lineup) return null;
+
+  const dateValue = new Date(lineup.date).toISOString().slice(0, 10);
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <Link href="/lineups" className="bp-label bp-link">
+            ← LINEUPS
+          </Link>
+          <h1 className="text-bp-text mt-2 text-[26px] font-semibold">
+            {lineup.name || "Untitled lineup"}
+          </h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className="bp-btn bp-btn-danger" onClick={remove}>
+            DELETE
+          </button>
+          {lineup.entries.length > 0 && <LineupPDFLink lineup={lineup} />}
+          <button
+            className="bp-btn bp-btn-primary"
+            onClick={save}
+            disabled={saving}
+          >
+            {saving ? "SAVING…" : "SAVE"}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="bp-frame border-bp-danger/50 text-bp-danger mb-5 px-4 py-3 text-[13px]">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="bp-frame border-bp-accent/50 text-bp-accent mb-5 px-4 py-3 text-[13px]">
+          {notice}
+        </div>
+      )}
+
+      <div className="bp-frame mb-6 grid gap-4 p-4 sm:grid-cols-3">
+        <label className="block">
+          <span className="bp-label">Name</span>
+          <input
+            className="bp-input mt-1.5"
+            value={lineup.name}
+            onChange={(e) => patch({ name: e.target.value })}
+            placeholder="Sunday Worship"
+          />
+        </label>
+        <label className="block">
+          <span className="bp-label">Song leader</span>
+          <input
+            className="bp-input mt-1.5"
+            value={lineup.leader ?? ""}
+            onChange={(e) => patch({ leader: e.target.value })}
+            placeholder="Who leads this set"
+          />
+        </label>
+        <label className="block">
+          <span className="bp-label">Date</span>
+          <input
+            type="date"
+            className="bp-input mt-1.5"
+            value={dateValue}
+            onChange={(e) =>
+              patch({ date: new Date(e.target.value).toISOString() })
+            }
+          />
+        </label>
+      </div>
+
+      <div className="bp-frame relative mb-6 p-4">
+        <span className="bp-label">Add a song</span>
+        <input
+          className="bp-input mt-1.5"
+          value={picker}
+          onChange={(e) => setPicker(e.target.value)}
+          placeholder="Search your library…"
+        />
+        {picker.trim() !== "" && (
+          <div className="bp-panel mt-2 divide-y divide-bp-line-soft">
+            {available.length === 0 && (
+              <p className="text-bp-muted px-3 py-3 text-[12px] tracking-widest">
+                NO MATCHES
+              </p>
+            )}
+            {available.map((song) => (
+              <button
+                key={song.id}
+                className="hover:bg-bp-raise flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors"
+                onClick={() => addSong(song)}
+              >
+                <span className="text-bp-text truncate text-[14px]">
+                  {song.title}
+                  <span className="text-bp-muted ml-2 text-[11px] tracking-widest uppercase">
+                    {song.artist}
+                  </span>
+                </span>
+                <span className="text-bp-accent shrink-0 text-[12px]">
+                  {song.originalKey}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <p className="bp-label mb-3">
+        Set · {lineup.entries.length} song
+        {lineup.entries.length === 1 ? "" : "s"}
+      </p>
+
+      {lineup.entries.length === 0 && (
+        <div className="bp-panel text-bp-muted px-4 py-12 text-center text-[12px] tracking-[0.12em]">
+          EMPTY SET — SEARCH YOUR LIBRARY ABOVE
+        </div>
+      )}
+
+      <div className="grid gap-4">
+        {lineup.entries.map((entry, i) => (
+          <div key={`${entry.song.id}-${i}`} className="bp-frame p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-baseline gap-3">
+                <span className="text-bp-accent-dim text-[13px]">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <div>
+                  <Link
+                    href={`/songs/${entry.song.id}`}
+                    className="text-bp-text hover:text-bp-accent text-[16px] font-medium transition-colors"
+                  >
+                    {entry.song.title}
+                  </Link>
+                  <p className="text-bp-muted text-[11px] tracking-widest uppercase">
+                    {entry.song.artist || "—"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="bp-panel text-bp-section px-2.5 py-2 text-[12px]"
+                  title="Time signature (set on the song)"
+                >
+                  {entry.song.timeSignature || "4/4"}
+                </span>
+                <KeySelector
+                  value={entry.key || entry.song.originalKey}
+                  originalKey={entry.song.originalKey}
+                  onChange={(k) => patchEntry(i, { key: k })}
+                  compact
+                />
+                <button
+                  className="bp-btn px-3"
+                  onClick={() => moveEntry(i, -1)}
+                  disabled={i === 0}
+                  aria-label="Move up"
+                >
+                  ↑
+                </button>
+                <button
+                  className="bp-btn px-3"
+                  onClick={() => moveEntry(i, 1)}
+                  disabled={i === lineup.entries.length - 1}
+                  aria-label="Move down"
+                >
+                  ↓
+                </button>
+                <button
+                  className="bp-btn bp-btn-danger px-3"
+                  onClick={() => removeEntry(i)}
+                  aria-label="Remove from set"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <ChartView
+              sections={transposeSections(
+                entry.song.sections,
+                entry.song.originalKey,
+                entry.key || entry.song.originalKey,
+              )}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
