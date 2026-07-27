@@ -2,7 +2,7 @@ name: Deploy to Cloudflare
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   # Lets you re-deploy the current commit from the Actions tab without pushing.
   workflow_dispatch:
 
