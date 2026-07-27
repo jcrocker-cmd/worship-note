@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { errorMessage } from "@/lib/errors";
@@ -13,6 +13,7 @@ type LineupRow = LineupSummary;
 export default function LineupsPage() {
   const router = useRouter();
   const [lineups, setLineups] = useState<LineupRow[]>([]);
+  const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +35,16 @@ export default function LineupsPage() {
       }
     })();
   }, []);
+
+  const visible = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return lineups;
+    return lineups.filter(
+      (l) =>
+        l.name.toLowerCase().includes(q) ||
+        l.leader.toLowerCase().includes(q),
+    );
+  }, [lineups, filter]);
 
   const create = async () => {
     setCreating(true);
@@ -80,6 +91,13 @@ export default function LineupsPage() {
         </button>
       </div>
 
+      <input
+        className="bp-input mb-6"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="Filter by name or leader…"
+      />
+
       {loading && <p className="bp-label">LOADING…</p>}
 
       {error && (
@@ -88,14 +106,14 @@ export default function LineupsPage() {
         </div>
       )}
 
-      {!loading && !error && lineups.length === 0 && (
+      {!loading && !error && visible.length === 0 && (
         <div className="bp-panel text-bp-muted px-4 py-12 text-center text-[12px] tracking-[0.12em]">
-          NO LINEUPS YET
+          {lineups.length === 0 ? "NO LINEUPS YET" : "NO MATCHES"}
         </div>
       )}
 
       <div className="grid gap-2">
-        {lineups.map((lineup) => (
+        {visible.map((lineup) => (
           <Link
             key={lineup.id}
             href={`/lineups/${lineup.id}`}

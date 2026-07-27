@@ -1,6 +1,42 @@
 export const TIME_SIGNATURES = ["3/4", "4/4", "6/8"] as const;
 export type TimeSignature = (typeof TIME_SIGNATURES)[number];
 
+/**
+ * The only section names offered. Picked from a dropdown — never typed.
+ *
+ * VERSE and STANZA mean the same section. VERSE is the standard musical term and
+ * the default; STANZA stays available because songs saved before 2026-07-27 use
+ * it, and dropping it would strand them.
+ */
+export const SECTION_NAMES = [
+  "INTRO",
+  "VERSE",
+  "STANZA",
+  "PRE CHORUS",
+  "CHORUS",
+  "BRIDGE",
+  "ENDING",
+] as const;
+
+/** Sections a brand-new song starts with. Unused ones get deleted. */
+export const DEFAULT_SECTION_NAMES = [
+  "INTRO",
+  "VERSE",
+  "PRE CHORUS",
+  "CHORUS",
+  "BRIDGE",
+] as const;
+
+/**
+ * Maps a stored name onto its dropdown option. Older songs saved names in mixed
+ * case ("Intro", "CHORUS"), so match case-insensitively rather than rewriting
+ * their data. Returns null for anything genuinely unrecognised.
+ */
+export function canonicalSectionName(name: string): string | null {
+  const upper = name.trim().toUpperCase();
+  return SECTION_NAMES.find((n) => n === upper) ?? null;
+}
+
 export interface Section {
   name: string;
   rows: string[];

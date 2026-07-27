@@ -9,14 +9,21 @@ import KeySelector from "@/components/KeySelector";
 import { KEYS, transposeSections } from "@/lib/chords";
 import { errorMessage } from "@/lib/errors";
 import { readJson } from "@/lib/apiClient";
-import { TIME_SIGNATURES, type Section, type Song } from "@/lib/types";
+import {
+  DEFAULT_SECTION_NAMES,
+  TIME_SIGNATURES,
+  type Section,
+  type Song,
+} from "@/lib/types";
 
+// A new song arrives with the usual skeleton already laid out — faster to delete
+// the sections you don't need than to add the ones you do.
 const BLANK: Song = {
   title: "",
   artist: "",
   originalKey: "G",
   timeSignature: "4/4",
-  sections: [{ name: "Intro", rows: [""] }],
+  sections: DEFAULT_SECTION_NAMES.map((name) => ({ name, rows: [""] })),
 };
 
 export default function SongEditor({ songId }: { songId?: string }) {

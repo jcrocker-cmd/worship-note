@@ -1,6 +1,17 @@
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
-import { transposeSections } from "@/lib/chords";
+import {
+  buildBlocks,
+  formatLineupDate,
+  type Block,
+} from "@/lib/lineupLayout";
 import type { Lineup, Section } from "@/lib/types";
+
+/**
+ * The single source of truth for BOTH exports. The PNG button renders this same
+ * document and rasterises it with pdf.js (components/png/LineupPNGLink.tsx), so
+ * any change here shows up in the image automatically — there is no second copy
+ * of the design to keep in sync.
+ */
 
 const A4_WIDTH = 595.28; // pt — fixed. Only the height grows.
 
@@ -113,32 +124,6 @@ const s = StyleSheet.create({
   footerText: { fontSize: 7, color: "#8fa6b2", letterSpacing: 1 },
 });
 
-/**
- * Split sections across two columns by estimated height, keeping every section
- * whole — a section never breaks across the column gap.
- */
-function splitColumns(sections: Section[]): [Section[], Section[]] {
-  const weight = (sec: Section) => sec.rows.length + 2; // +2 for the label and gap
-  const total = sections.reduce((n, sec) => n + weight(sec), 0);
-  const half = total / 2;
-
-  const left: Section[] = [];
-  const right: Section[] = [];
-  let used = 0;
-
-  for (const sec of sections) {
-    const w = weight(sec);
-    if (left.length === 0 || used + w / 2 <= half) {
-      left.push(sec);
-      used += w;
-    } else {
-      right.push(sec);
-    }
-  }
-
-  return [left, right];
-}
-
 function columnHeight(sections: Section[]): number {
   return sections.reduce(
     (h, sec) =>
@@ -148,32 +133,6 @@ function columnHeight(sections: Section[]): number {
       SECTION_GAP,
     0,
   );
-}
-
-interface Block {
-  key: string;
-  title: string;
-  artist: string;
-  timeSignature: string;
-  left: Section[];
-  right: Section[];
-}
-
-function buildBlocks(lineup: Lineup): Block[] {
-  return lineup.entries.map((entry) => {
-    const key = entry.key || entry.song.originalKey;
-    const [left, right] = splitColumns(
-      transposeSections(entry.song.sections, entry.song.originalKey, key),
-    );
-    return {
-      key,
-      title: entry.song.title,
-      artist: entry.song.artist,
-      timeSignature: entry.song.timeSignature || "4/4",
-      left,
-      right,
-    };
-  });
 }
 
 /**
@@ -213,11 +172,7 @@ function Column({ sections }: { sections: Section[] }) {
 }
 
 export default function LineupPDF({ lineup }: { lineup: Lineup }) {
-  const dated = new Date(lineup.date).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  const dated = formatLineupDate(lineup.date);
 
   const blocks = buildBlocks(lineup);
   const leader = (lineup.leader ?? "").trim();

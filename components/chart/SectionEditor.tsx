@@ -1,6 +1,6 @@
 "use client";
 
-import type { Section } from "@/lib/types";
+import { SECTION_NAMES, canonicalSectionName, type Section } from "@/lib/types";
 
 interface Props {
   section: Section;
@@ -19,15 +19,28 @@ export default function SectionEditor({
   onMove,
   onRemove,
 }: Props) {
+  const canonical = canonicalSectionName(section.name);
+  // A name we don't recognise still has to be selectable, or opening an older
+  // song would silently swap it for whatever option happens to be first.
+  const unknown = section.name !== "" && canonical === null;
+
   return (
     <div className="bp-frame p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
-          className="bp-input flex-1 min-w-[160px] tracking-[0.14em] uppercase"
-          value={section.name}
+        <select
+          className="bp-select min-w-40 flex-1 cursor-pointer tracking-[0.14em]"
+          value={unknown ? section.name : (canonical ?? "")}
           onChange={(e) => onChange({ ...section, name: e.target.value })}
-          placeholder="SECTION NAME"
-        />
+          aria-label="Section name"
+        >
+          <option value="">—</option>
+          {SECTION_NAMES.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+          {unknown && <option value={section.name}>{section.name}</option>}
+        </select>
         <button
           type="button"
           className="bp-btn px-3"

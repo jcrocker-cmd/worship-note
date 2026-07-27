@@ -89,9 +89,17 @@ export default function SongLibrary() {
                 {song.artist || "—"}
               </p>
             </div>
-            <span className="bp-key shrink-0 px-3! py-1! text-[13px]!">
-              {song.originalKey}
-            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span
+                className="bp-panel text-bp-section px-2.5 py-1.5 text-[12px]"
+                title="Time signature"
+              >
+                {song.timeSignature || "4/4"}
+              </span>
+              <span className="bp-key px-3! py-1! text-[13px]!">
+                {song.originalKey}
+              </span>
+            </div>
           </Link>
         ))}
       </div>

@@ -20,6 +20,15 @@ const LineupPDFLink = dynamic(
   },
 );
 
+// Same reasoning — the capture library is browser-only.
+const LineupPNGLink = dynamic(
+  () => import("@/components/png/LineupPNGLink"),
+  {
+    ssr: false,
+    loading: () => <span className="bp-btn opacity-50">PNG…</span>,
+  },
+);
+
 export default function LineupBuilder({ lineupId }: { lineupId: string }) {
   const router = useRouter();
 
@@ -188,7 +197,12 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
           <button className="bp-btn bp-btn-danger" onClick={remove}>
             DELETE
           </button>
-          {lineup.entries.length > 0 && <LineupPDFLink lineup={lineup} />}
+          {lineup.entries.length > 0 && (
+            <>
+              <LineupPNGLink lineup={lineup} />
+              <LineupPDFLink lineup={lineup} />
+            </>
+          )}
           <button
             className="bp-btn bp-btn-primary"
             onClick={save}
