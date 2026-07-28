@@ -16,6 +16,7 @@ import {
   createSong,
   deleteLineup,
   deleteSong,
+  getDashboard,
   getLineup,
   getSong,
   listLineups,
@@ -239,6 +240,126 @@ describe("foreign key cascade", () => {
   });
 });
 
+describe("getDashboard", () => {
+  const dayOffset = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString();
+
+  it("reports empty counts on a fresh database", async () => {
+    const d = await getDashboard(db);
+    expect(d.songCount).toBe(0);
+    expect(d.lineupCount).toBe(0);
+    expect(d.mostUsedKey).toBeNull();
+    expect(d.chordsMissing).toBe(0);
+    expect(d.nextSet).toBeNull();
+    expect(d.recentSongs).toEqual([]);
+    expect(d.recentLineups).toEqual([]);
+  });
+
+  it("counts songs whose sections are all blank", async () => {
+    await createSong(db, OCEANS); // has real chords
+    await createSong(db, {
+      ...OCEANS,
+      title: "Skeleton",
+      sections: [{ name: "INTRO", rows: [""] }, { name: "VERSE", rows: ["  "] }],
+    });
+    await createSong(db, { ...OCEANS, title: "No sections", sections: [] });
+
+    const d = await getDashboard(db);
+    expect(d.songCount).toBe(3);
+    expect(d.chordsMissing).toBe(2);
+  });
+
+  it("picks the most common original key", async () => {
+    await createSong(db, { ...OCEANS, title: "A", originalKey: "G" });
+    await createSong(db, { ...OCEANS, title: "B", originalKey: "G" });
+    await createSong(db, { ...OCEANS, title: "C", originalKey: "D" });
+
+    const d = await getDashboard(db);
+    expect(d.mostUsedKey).toEqual({ key: "G", count: 2 });
+  });
+
+  it("chooses the soonest lineup dated today or later as the next set", async () => {
+    const song = await createSong(db, OCEANS);
+    const mk = (name: string, date: string) =>
+      createLineup(db, {
+        name,
+        date,
+        leader: "",
+        entries: [{ songId: song.id!, key: "G" }],
+      });
+
+    await mk("Last week", dayOffset(-7));
+    await mk("Three weeks out", dayOffset(21));
+    await mk("This Sunday", dayOffset(3));
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("This Sunday");
+    // It carries the running order, which is what the dashboard renders.
+    expect(d.nextSet?.entries).toHaveLength(1);
+  });
+
+  it("keeps the featured set in the lineup list", async () => {
+    const song = await createSong(db, OCEANS);
+    await createLineup(db, {
+      name: "Upcoming",
+      date: dayOffset(2),
+      leader: "",
+      entries: [{ songId: song.id!, key: "G" }],
+    });
+    await createLineup(db, {
+      name: "Old",
+      date: dayOffset(-9),
+      leader: "",
+      entries: [],
+    });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Upcoming");
+    // The featured set stays in the list — omitting it reads as a missing row.
+    expect(d.recentLineups.map((s) => s.name)).toEqual(["Upcoming", "Old"]);
+  });
+
+  it("falls back to the most recent set when nothing is upcoming", async () => {
+    await createLineup(db, { name: "Older", date: dayOffset(-9), leader: "", entries: [] });
+    await createLineup(db, { name: "Most recent", date: dayOffset(-1), leader: "", entries: [] });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Most recent");
+    expect(d.recentLineups.map((s) => s.name)).toEqual(["Most recent", "Older"]);
+  });
+
+  it("has no featured set only when there are no lineups at all", async () => {
+    await createSong(db, OCEANS);
+    const d = await getDashboard(db);
+    expect(d.nextSet).toBeNull();
+  });
+
+  it("caps recent songs and past sets at four", async () => {
+    for (let i = 0; i < 6; i++) {
+      await createSong(db, { ...OCEANS, title: `Song ${i}` });
+      await createLineup(db, {
+        name: `Set ${i}`,
+        date: dayOffset(-i - 1),
+        leader: "",
+        entries: [],
+      });
+    }
+    const d = await getDashboard(db);
+    expect(d.recentSongs).toHaveLength(4);
+    expect(d.recentLineups).toHaveLength(4);
+  });
+
+  it("orders recent songs by most recently edited", async () => {
+    const first = await createSong(db, { ...OCEANS, title: "First" });
+    await createSong(db, { ...OCEANS, title: "Second" });
+    // Touching the older song should float it to the top.
+    await updateSong(db, first.id!, { ...OCEANS, title: "First (edited)" });
+
+    const d = await getDashboard(db);
+    expect(d.recentSongs[0].title).toBe("First (edited)");
+  });
+});
+
 describe("normaliseLineup", () => {
   it("accepts entries sent as populated songs or bare ids", () => {
     const out = normaliseLineup({
@@ -266,5 +387,106 @@ describe("normaliseLineup", () => {
   it("falls back to now for a missing or unparseable date", () => {
     expect(normaliseLineup({ name: "X" })?.date).toBeTruthy();
     expect(normaliseLineup({ name: "X", date: "nonsense" })?.date).toBeTruthy();
+  });
+});
+
+describe("getDashboard fallback tie-breaks", () => {
+  const dayOffset = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString();
+
+  it("prefers a past set that has songs over an empty one on the same date", async () => {
+    const song = await createSong(db, OCEANS);
+    const sameDay = dayOffset(-1);
+
+    await createLineup(db, {
+      name: "Has songs",
+      date: sameDay,
+      leader: "",
+      entries: [{ songId: song.id!, key: "G" }],
+    });
+    await createLineup(db, {
+      name: "Empty",
+      date: sameDay,
+      leader: "",
+      entries: [],
+    });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Has songs");
+    expect(d.nextSet?.entries).toHaveLength(1);
+  });
+
+  it("still shows an empty set when that is all there is", async () => {
+    await createLineup(db, {
+      name: "Only one",
+      date: dayOffset(-3),
+      leader: "",
+      entries: [],
+    });
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Only one");
+    expect(d.nextSet?.entries).toHaveLength(0);
+  });
+
+  it("an upcoming set wins even if it is empty and a past one has songs", async () => {
+    const song = await createSong(db, OCEANS);
+    await createLineup(db, {
+      name: "Past with songs",
+      date: dayOffset(-2),
+      leader: "",
+      entries: [{ songId: song.id!, key: "G" }],
+    });
+    await createLineup(db, {
+      name: "Upcoming empty",
+      date: dayOffset(4),
+      leader: "",
+      entries: [],
+    });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Upcoming empty");
+  });
+});
+
+describe("same-date tie-breaks", () => {
+  const dayOffset = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString();
+
+  it("picks the later-created of two upcoming sets on the same day", async () => {
+    const song = await createSong(db, OCEANS);
+    const sameDay = dayOffset(4);
+    const entries = [{ songId: song.id!, key: "G" }];
+
+    await createLineup(db, { name: "First made", date: sameDay, leader: "", entries });
+    await createLineup(db, { name: "Second made", date: sameDay, leader: "", entries });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Second made");
+  });
+
+  it("picks the later-created of two past sets that both have songs", async () => {
+    const song = await createSong(db, OCEANS);
+    const sameDay = dayOffset(-2);
+    const entries = [{ songId: song.id!, key: "G" }];
+
+    await createLineup(db, { name: "Older entry", date: sameDay, leader: "", entries });
+    await createLineup(db, { name: "Newer entry", date: sameDay, leader: "", entries });
+
+    const d = await getDashboard(db);
+    expect(d.nextSet?.name).toBe("Newer entry");
+  });
+
+  it("orders the lineup list deterministically on equal dates", async () => {
+    const sameDay = dayOffset(-5);
+    await createLineup(db, { name: "One", date: sameDay, leader: "", entries: [] });
+    await createLineup(db, { name: "Two", date: sameDay, leader: "", entries: [] });
+    await createLineup(db, { name: "Three", date: sameDay, leader: "", entries: [] });
+
+    // Newest first, every time — not whatever order SQLite happens to return.
+    expect((await listLineups(db)).map((l) => l.name)).toEqual([
+      "Three",
+      "Two",
+      "One",
+    ]);
   });
 });

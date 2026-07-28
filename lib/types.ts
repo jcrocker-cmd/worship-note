@@ -50,6 +50,8 @@ export interface Song {
   /** Property of the song itself — does not change per service. */
   timeSignature: string;
   sections: Section[];
+  /** Set by the database; absent on a song the client has just built. */
+  updatedAt?: string;
 }
 
 export interface LineupEntry {
@@ -74,4 +76,26 @@ export interface LineupSummary {
   date: string;
   leader: string;
   songCount: number;
+}
+
+/** Everything the dashboard shows, assembled in one request. */
+export interface Dashboard {
+  songCount: number;
+  lineupCount: number;
+  songsAddedThisMonth: number;
+  /** Null when there are no songs yet. */
+  mostUsedKey: { key: string; count: number } | null;
+  /** Songs whose sections are all still empty — the one actionable number. */
+  chordsMissing: number;
+  /**
+   * The set the dashboard leads with: the soonest lineup dated today or later,
+   * or the most recent one when nothing is scheduled ahead.
+   */
+  nextSet: Lineup | null;
+  recentSongs: Song[];
+  /**
+   * Newest lineups, featured one included. Deliberately not filtered — a list
+   * that silently omits a lineup reads as a bug.
+   */
+  recentLineups: LineupSummary[];
 }

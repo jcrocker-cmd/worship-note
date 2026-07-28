@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { errorMessage } from "@/lib/errors";
 import { readJson } from "@/lib/apiClient";
+import Pagination, { PAGE_SIZE } from "@/components/Pagination";
 
 import type { LineupSummary } from "@/lib/types";
 
@@ -14,6 +15,7 @@ export default function LineupsPage() {
   const router = useRouter();
   const [lineups, setLineups] = useState<LineupRow[]>([]);
   const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +38,8 @@ export default function LineupsPage() {
     })();
   }, []);
 
+  // Filter runs over every lineup, so search always covers all of them —
+  // only the slice below is per-page.
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return lineups;
@@ -45,6 +49,11 @@ export default function LineupsPage() {
         l.leader.toLowerCase().includes(q),
     );
   }, [lineups, filter]);
+
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const paged = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  useEffect(() => setPage(1), [filter]);
 
   const create = async () => {
     setCreating(true);
@@ -113,7 +122,7 @@ export default function LineupsPage() {
       )}
 
       <div className="grid gap-2">
-        {visible.map((lineup) => (
+        {paged.map((lineup) => (
           <Link
             key={lineup.id}
             href={`/lineups/${lineup.id}`}
@@ -145,6 +154,8 @@ export default function LineupsPage() {
           </Link>
         ))}
       </div>
+
+      <Pagination page={page} pageCount={pageCount} onPage={setPage} />
     </div>
   );
 }

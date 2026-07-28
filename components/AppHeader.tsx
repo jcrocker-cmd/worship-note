@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const NAV = [
-  { href: "/", label: "SONGS" },
+  { href: "/", label: "DASHBOARD" },
+  { href: "/songs", label: "SONGS" },
   { href: "/lineups", label: "LINEUPS" },
 ];
 
@@ -23,9 +24,10 @@ export default function AppHeader() {
 
         <nav className="flex items-center gap-1">
           {NAV.map((item) => {
+            // "/" would prefix-match everything, so it has to be exact.
             const active =
               item.href === "/"
-                ? pathname === "/" || pathname.startsWith("/songs")
+                ? pathname === "/"
                 : pathname.startsWith(item.href);
             return (
               <Link

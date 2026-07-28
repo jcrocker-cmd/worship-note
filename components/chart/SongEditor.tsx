@@ -117,7 +117,7 @@ export default function SongEditor({ songId }: { songId?: string }) {
         setError(data.error ?? res.statusText);
         return;
       }
-      router.push("/");
+      router.push("/songs");
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -135,7 +135,7 @@ export default function SongEditor({ songId }: { songId?: string }) {
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link href="/" className="bp-label bp-link">
+          <Link href="/songs" className="bp-label bp-link">
             ← LIBRARY
           </Link>
           <h1 className="text-bp-text mt-2 text-[26px] font-semibold">
@@ -147,6 +147,11 @@ export default function SongEditor({ songId }: { songId?: string }) {
             <button className="bp-btn bp-btn-danger" onClick={remove}>
               DELETE
             </button>
+          )}
+          {!isNew && (
+            <Link href="/songs/new" className="bp-btn">
+              + NEW SONG
+            </Link>
           )}
           <button
             className="bp-btn bp-btn-primary"

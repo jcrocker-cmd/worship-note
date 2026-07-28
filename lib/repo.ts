@@ -1,14 +1,21 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { lineupEntries, lineups, songs } from "@/db/schema";
 import type { Db } from "@/lib/db";
-import type { Lineup, LineupSummary, Section, Song } from "@/lib/types";
+import type {
+  Dashboard,
+  Lineup,
+  LineupSummary,
+  Section,
+  Song,
+} from "@/lib/types";
 
 /**
  * All database access lives here so the route handlers stay thin and the same
  * functions can be exercised in tests against a local SQLite file.
  */
 
-type SongInput = Omit<Song, "id">;
+// updatedAt is the database's to set, never the client's to send.
+type SongInput = Omit<Song, "id" | "updatedAt">;
 
 function toSong(row: typeof songs.$inferSelect): Song {
   return {
@@ -18,7 +25,13 @@ function toSong(row: typeof songs.$inferSelect): Song {
     originalKey: row.originalKey,
     timeSignature: row.timeSignature,
     sections: row.sections as Section[],
+    updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** A song counts as needing chords when no section has a single non-blank row. */
+function hasNoChords(sections: Section[]): boolean {
+  return !sections.some((s) => s.rows.some((r) => r.trim() !== ""));
 }
 
 /** Trim and default the client payload; returns null when required fields are missing. */
@@ -91,7 +104,10 @@ export async function listLineups(db: Db): Promise<LineupSummary[]> {
     .from(lineups)
     .leftJoin(lineupEntries, eq(lineupEntries.lineupId, lineups.id))
     .groupBy(lineups.id)
-    .orderBy(sql`${lineups.date} desc`);
+    // The date picker stores midnight, so two sets on the same day are exactly
+    // equal — id descending breaks the tie by "created later" and, more
+    // importantly, makes the order stable instead of whatever SQLite returns.
+    .orderBy(desc(lineups.date), desc(lineups.id));
 
   return rows.map((r) => ({
     id: r.id,
@@ -123,6 +139,77 @@ export async function getLineup(db: Db, id: number): Promise<Lineup | null> {
     date: head.date.toISOString(),
     leader: head.leader,
     entries: rows.map((r) => ({ song: toSong(r.song), key: r.entry.key })),
+  };
+}
+
+/**
+ * Everything the dashboard needs, in one round trip.
+ *
+ * Counts that SQL can do are done in SQL. `chordsMissing` and `mostUsedKey`
+ * need the sections JSON, so those read the songs table once — fine at this
+ * scale, and it is the same read the library page already does.
+ */
+export async function getDashboard(db: Db): Promise<Dashboard> {
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  );
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const allSongs = await db.select().from(songs);
+
+  const keyTally = new Map<string, number>();
+  let chordsMissing = 0;
+  for (const row of allSongs) {
+    keyTally.set(row.originalKey, (keyTally.get(row.originalKey) ?? 0) + 1);
+    if (hasNoChords(row.sections as Section[])) chordsMissing++;
+  }
+
+  const mostUsedKey =
+    [...keyTally.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({
+      key,
+      count,
+    }))[0] ?? null;
+
+  const recentSongs = [...allSongs]
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+    .slice(0, 4)
+    .map(toSong);
+
+  const [upcoming] = await db
+    .select({ id: lineups.id })
+    .from(lineups)
+    .where(gte(lineups.date, startOfToday))
+    // Soonest date wins; on the same day, the one created later.
+    .orderBy(asc(lineups.date), desc(lineups.id))
+    .limit(1);
+
+  // Already newest-first, so it doubles as the fallback source — no second query.
+  const summaries = await listLineups(db);
+
+  /*
+   * Nothing scheduled ahead? Show the most recent set instead. Prefer one that
+   * actually has songs: two lineups can share a date, and leading the dashboard
+   * with an empty running order defeats the point of the fallback.
+   */
+  const featuredId =
+    upcoming?.id ??
+    (summaries.find((s) => s.songCount > 0) ?? summaries[0])?.id;
+
+  return {
+    songCount: allSongs.length,
+    lineupCount: summaries.length,
+    songsAddedThisMonth: allSongs.filter((s) => s.createdAt >= startOfMonth)
+      .length,
+    mostUsedKey,
+    chordsMissing,
+    nextSet: featuredId ? await getLineup(db, featuredId) : null,
+    recentSongs,
+    // Already newest-first. The featured set stays in — when it is a past set,
+    // leaving it out makes the list look like it is missing a lineup.
+    recentLineups: summaries.slice(0, 4),
   };
 }
 
