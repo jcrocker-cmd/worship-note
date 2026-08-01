@@ -237,7 +237,7 @@ export default function LineupPDF({ lineup }: { lineup: Lineup }) {
         </View>
 
         <View style={s.footer2}>
-          <Text style={s.footerText2}>Developed by John Note</Text>
+          <Text style={s.footerText2}>Developed by John Christian Narbaja</Text>
         </View>
       </Page>
     </Document>
