@@ -121,7 +121,13 @@ const s = StyleSheet.create({
     borderTopColor: "#dfe7ec",
     paddingTop: 8,
   },
-  footerText: { fontSize: 7, color: "#8fa6b2", letterSpacing: 1 },
+  footer2: {
+    flexDirection: "row",
+    justifyContent: "center",
+    paddingTop: 8,
+  },
+  footerText: { fontSize: 7, color: "#4a7085", letterSpacing: 1 },
+  footerText2: { fontSize: 7, color: "#000000", letterSpacing: 1 },
 });
 
 function columnHeight(sections: Section[]): number {
@@ -228,6 +234,10 @@ export default function LineupPDF({ lineup }: { lineup: Lineup }) {
             {count} SONG{count === 1 ? "" : "S"}
           </Text>
           <Text style={s.footerText}>WORSHIP_NOTE</Text>
+        </View>
+
+        <View style={s.footer2}>
+          <Text style={s.footerText2}>Developed by John Note</Text>
         </View>
       </Page>
     </Document>
