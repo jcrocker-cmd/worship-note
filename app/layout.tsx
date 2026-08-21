@@ -10,7 +10,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Worship Note · Mark I",
+  title: "Worship Note · Mark II",
   description: "Chord charts and lineups for worship teams.",
 };
 

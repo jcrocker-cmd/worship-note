@@ -13,6 +13,9 @@
   --color-bp-muted: #5c7787;
   --color-bp-section: #6f9bb5;
   --color-bp-danger: #d98a72;
+  /* Advisory, not destructive. A true orange so it reads as a warning, but
+     warmer and less pink than bp-danger, which stays reserved for delete. */
+  --color-bp-warn: #d0906a;
 
   --font-mono: var(--font-plex-mono), ui-monospace, "Consolas", monospace;
 }

@@ -99,3 +99,97 @@ export interface Dashboard {
    */
   recentLineups: LineupSummary[];
 }
+
+/**
+ * How recently a song may be repeated. The team's rule: don't sing anything
+ * that was sung inside this window.
+ */
+export const REPEAT_WINDOW_DAYS = 30;
+
+/** The most recent time a song was sung before the lineup being edited. */
+export interface RecentUse {
+  lineupId: number;
+  lineupName: string;
+  /** Who led that earlier service. Empty when none was recorded. */
+  leader: string;
+  /** ISO date of that earlier service. */
+  date: string;
+  /** Whole days between that service and the one being edited. */
+  daysAgo: number;
+}
+
+/** Keyed by song id — every song sung within the window, excluding this lineup. */
+export type RecentlySung = Record<number, RecentUse>;
+
+/**
+ * Team roles. A fixed list on purpose: the fair-rotation view counts "who has
+ * drummed least recently", which only works if DRUMS is always spelled the same.
+ * Edit this list to change what the pickers offer.
+ */
+export const ROLES = [
+  "WORSHIP LEADER",
+  // One role, several people. Splitting it into "back up 1/2" would split the
+  // rotation too, so someone who always sings second would read as never having
+  // sung at all.
+  "BACK UP",
+  "ACOUSTIC GUITAR",
+  "ELECTRIC GUITAR",
+  "BASS",
+  "KEYS",
+  "DRUMS",
+  "SOUND",
+  "MULTIMEDIA",
+  "COOK",
+] as const;
+
+export type Role = (typeof ROLES)[number];
+
+/**
+ * How many people a role may hold on one service. One each, because a service
+ * has one drummer and one bass — except the two back up singers.
+ *
+ * Anything absent from this map uses DEFAULT_ROLE_CAPACITY.
+ */
+export const ROLE_CAPACITY: Readonly<Record<string, number>> = {
+  "BACK UP": 2,
+};
+
+export const DEFAULT_ROLE_CAPACITY = 1;
+
+export function roleCapacity(role: string): number {
+  return ROLE_CAPACITY[role] ?? DEFAULT_ROLE_CAPACITY;
+}
+
+/** The role a lineup's song leader is recorded under. */
+export const LEADER_ROLE: Role = "WORSHIP LEADER";
+
+export interface Member {
+  id?: number;
+  name: string;
+  /** Roles this person can serve in. Many, because people multi-task. */
+  roles: string[];
+  /** Inactive members stay in history but drop out of the pickers. */
+  active: boolean;
+}
+
+/** One person serving in one role on one lineup. */
+export interface Assignment {
+  memberId: number;
+  memberName: string;
+  role: string;
+}
+
+/** A member's standing in the rotation for a single role. */
+export interface RotationEntry {
+  memberId: number;
+  memberName: string;
+  /** ISO date of the last service they served this role, or null if never. */
+  lastServed: string | null;
+  /** Whole days since that service. Null when they have never served it. */
+  daysSince: number | null;
+  /** How many times they have served this role, all time. */
+  timesServed: number;
+}
+
+/** Rotation for every role, each list ordered longest-waiting first. */
+export type Rotation = Record<string, RotationEntry[]>;

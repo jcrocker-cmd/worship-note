@@ -1,6 +1,10 @@
-import { asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { lineupEntries, lineups, songs } from "@/db/schema";
 import type { Db } from "@/lib/db";
+import {
+  REPEAT_WINDOW_DAYS,
+  type RecentlySung,
+} from "@/lib/types";
 import type {
   Dashboard,
   Lineup,
@@ -211,6 +215,67 @@ export async function getDashboard(db: Db): Promise<Dashboard> {
     // leaving it out makes the list look like it is missing a lineup.
     recentLineups: summaries.slice(0, 4),
   };
+}
+
+/**
+ * Songs already sung shortly before this service, so the builder can warn
+ * before one is added again.
+ *
+ * Looks BACKWARD only, from the lineup's own date — the team's rule is about
+ * what was recently sung, not what is scheduled next. A song booked for a
+ * *future* service is not flagged.
+ */
+export async function getRecentlySung(
+  db: Db,
+  lineupId: number,
+  windowDays = REPEAT_WINDOW_DAYS,
+): Promise<RecentlySung> {
+  const [head] = await db
+    .select({ date: lineups.date })
+    .from(lineups)
+    .where(eq(lineups.id, lineupId))
+    .limit(1);
+  if (!head) return {};
+
+  const reference = head.date;
+  const windowStart = new Date(
+    reference.getTime() - windowDays * 86_400_000,
+  );
+
+  const rows = await db
+    .select({
+      songId: lineupEntries.songId,
+      lineupId: lineups.id,
+      lineupName: lineups.name,
+      leader: lineups.leader,
+      date: lineups.date,
+    })
+    .from(lineupEntries)
+    .innerJoin(lineups, eq(lineups.id, lineupEntries.lineupId))
+    .where(
+      and(
+        ne(lineups.id, lineupId),
+        lt(lineups.date, reference),
+        gte(lineups.date, windowStart),
+      ),
+    )
+    // Newest first, so the first row seen for a song is the most recent one.
+    .orderBy(desc(lineups.date), desc(lineups.id));
+
+  const out: RecentlySung = {};
+  for (const r of rows) {
+    if (out[r.songId]) continue;
+    out[r.songId] = {
+      lineupId: r.lineupId,
+      lineupName: r.lineupName,
+      leader: r.leader,
+      date: r.date.toISOString(),
+      daysAgo: Math.round(
+        (reference.getTime() - r.date.getTime()) / 86_400_000,
+      ),
+    };
+  }
+  return out;
 }
 
 interface LineupInput {

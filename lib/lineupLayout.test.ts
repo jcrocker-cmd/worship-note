@@ -3,7 +3,7 @@
  * matching — which is exactly the bug extracting it was meant to prevent.
  */
 import { describe, it, expect } from "vitest";
-import { buildBlocks, lineupSlug, splitColumns } from "./lineupLayout";
+import { buildBlocks, lineupFileName, splitColumns } from "./lineupLayout";
 import type { Lineup, Section, Song } from "./types";
 
 const sec = (name: string, rows: number): Section => ({
@@ -111,15 +111,59 @@ describe("buildBlocks", () => {
   });
 });
 
-describe("lineupSlug", () => {
-  it("makes a filename-safe stem", () => {
-    expect(lineupSlug("Sunday Worship")).toBe("Sunday-Worship");
-    expect(lineupSlug("Sunday AM — 8/3")).toBe("Sunday-AM-8-3");
+describe("lineupFileName", () => {
+  // Pinned to en-GB so the assertions do not depend on the test machine's locale.
+  const GB = "en-GB";
+  const AUG21 = "2026-08-21T00:00:00.000Z";
+
+  it("reads as name - leader (date)", () => {
+    expect(lineupFileName("Sunday Worship", "John Christian", AUG21, GB)).toBe(
+      "Sunday Worship - John Christian (21-08-2026)",
+    );
   });
 
-  it("falls back when the name yields nothing usable", () => {
-    expect(lineupSlug("")).toBe("lineup");
-    expect(lineupSlug("   ")).toBe("lineup");
-    expect(lineupSlug("!!!")).toBe("lineup");
+  it("drops the leader clause when nobody is set", () => {
+    expect(lineupFileName("Sunday Worship", "", AUG21, GB)).toBe(
+      "Sunday Worship (21-08-2026)",
+    );
+    expect(lineupFileName("Sunday Worship", "   ", AUG21, GB)).toBe(
+      "Sunday Worship (21-08-2026)",
+    );
+  });
+
+  it("follows the locale's own date order", () => {
+    // Same day, month-first — proves the order is not hard-coded.
+    expect(lineupFileName("Set", "", AUG21, "en-US")).toBe("Set (08-21-2026)");
+  });
+
+  // A slash would be read as a folder separator and the download would fail.
+  it("strips characters a filesystem refuses", () => {
+    expect(lineupFileName('A/B:C*D?E"F<G>H|I', "", AUG21, GB)).toBe(
+      "A-B-C-D-E-F-G-H-I (21-08-2026)",
+    );
+  });
+
+  it("never leaves a slash in, whatever the locale", () => {
+    for (const loc of ["en-GB", "en-US", "de-DE", "ja-JP"]) {
+      expect(lineupFileName("Set", "Ann", AUG21, loc)).not.toContain("/");
+    }
+  });
+
+  it("collapses the whitespace left behind by stripping", () => {
+    expect(lineupFileName("Sunday   Worship", "Ann", AUG21, GB)).toBe(
+      "Sunday Worship - Ann (21-08-2026)",
+    );
+  });
+
+  it("falls back when the name is empty", () => {
+    expect(lineupFileName("", "", AUG21, GB)).toBe("Lineup (21-08-2026)");
+    expect(lineupFileName("   ", "", AUG21, GB)).toBe("Lineup (21-08-2026)");
+  });
+
+  it("omits the date rather than printing Invalid Date", () => {
+    expect(lineupFileName("Sunday Worship", "Ann", "nonsense", GB)).toBe(
+      "Sunday Worship - Ann",
+    );
   });
 });
+

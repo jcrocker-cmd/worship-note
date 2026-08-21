@@ -6,10 +6,21 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import KeySelector from "@/components/KeySelector";
 import ChartView from "@/components/chart/ChartView";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import TeamAssign from "@/components/lineup/TeamAssign";
 import { transposeSections } from "@/lib/chords";
 import { errorMessage } from "@/lib/errors";
 import { readJson } from "@/lib/apiClient";
-import type { Lineup, LineupEntry, Song } from "@/lib/types";
+import {
+  REPEAT_WINDOW_DAYS,
+  type Lineup,
+  type LineupEntry,
+  type RecentlySung,
+  type Assignment,
+  type Member,
+  type RecentUse,
+  type Song,
+} from "@/lib/types";
 
 // react-pdf pulls in a large browser-only bundle — keep it out of SSR.
 const LineupPDFLink = dynamic(
@@ -34,7 +45,17 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
 
   const [lineup, setLineup] = useState<Lineup | null>(null);
   const [library, setLibrary] = useState<Song[]>([]);
+  const [team, setTeam] = useState<Member[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [picker, setPicker] = useState("");
+  // Songs sung within the repeat window before this service, keyed by song id.
+  const [recentlySung, setRecentlySung] = useState<RecentlySung>({});
+  // A song held back pending the repeat warning. The dialog is async, so the
+  // add cannot happen inline the way it did with window.confirm.
+  const [pending, setPending] = useState<{
+    song: Song;
+    recent: RecentUse;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,12 +64,18 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
   useEffect(() => {
     (async () => {
       try {
-        const [lineupRes, songsRes] = await Promise.all([
+        const [lineupRes, songsRes, teamRes] = await Promise.all([
           fetch(`/api/lineups/${lineupId}`),
           fetch("/api/songs"),
+          fetch("/api/members"),
         ]);
-        const lineupData = await readJson<{ lineup: Lineup }>(lineupRes);
+        const lineupData = await readJson<{
+          lineup: Lineup;
+          recentlySung: RecentlySung;
+          assignments: Assignment[];
+        }>(lineupRes);
         const songsData = await readJson<{ songs: Song[] }>(songsRes);
+        const teamData = await readJson<{ members: Member[] }>(teamRes);
 
         if (!lineupRes.ok || !lineupData.ok) {
           setError(lineupData.error ?? "Failed to load lineup.");
@@ -61,6 +88,9 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
             (e) => e.song,
           ),
         });
+        setRecentlySung(lineupData.recentlySung ?? {});
+        setAssignments(lineupData.assignments ?? []);
+        if (teamRes.ok && teamData.ok) setTeam(teamData.members);
         if (songsRes.ok && songsData.ok) setLibrary(songsData.songs);
       } catch (err) {
         setError(errorMessage(err));
@@ -87,13 +117,23 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
   const patch = (fields: Partial<Lineup>) =>
     setLineup((l) => (l ? { ...l, ...fields } : l));
 
-  const addSong = (song: Song) => {
+  const commitAdd = (song: Song) => {
     setPicker("");
     setLineup((l) =>
       l
         ? { ...l, entries: [...l.entries, { song, key: song.originalKey }] }
         : l,
     );
+  };
+
+  const addSong = (song: Song) => {
+    // The team avoids repeating a song inside the window. Warn, but allow it.
+    const recent = song.id ? recentlySung[song.id] : undefined;
+    if (recent) {
+      setPending({ song, recent });
+      return;
+    }
+    commitAdd(song);
   };
 
   const patchEntry = (i: number, fields: Partial<LineupEntry>) =>
@@ -132,13 +172,17 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
       const res = await fetch(`/api/lineups/${lineupId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(lineup),
+        body: JSON.stringify({ ...lineup, assignments }),
       });
-      const data = await readJson(res);
+      const data = await readJson<{ lineup: Lineup; assignments: Assignment[] }>(res);
       if (!res.ok || !data.ok) {
         setError(data.error ?? res.statusText);
         return;
       }
+      // The leader shown in the header is derived server-side from the
+      // WORSHIP LEADER assignment, so take the saved copy back.
+      if (data.lineup) setLineup(data.lineup);
+      if (data.assignments) setAssignments(data.assignments);
       setNotice("Saved.");
     } catch (err) {
       setError(errorMessage(err));
@@ -224,7 +268,7 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
         </div>
       )}
 
-      <div className="bp-frame mb-6 grid gap-4 p-4 sm:grid-cols-3">
+      <div className="bp-frame mb-6 grid gap-4 p-4 sm:grid-cols-2">
         <label className="block">
           <span className="bp-label">Name</span>
           <input
@@ -232,15 +276,6 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
             value={lineup.name}
             onChange={(e) => patch({ name: e.target.value })}
             placeholder="Sunday Worship"
-          />
-        </label>
-        <label className="block">
-          <span className="bp-label">Song leader</span>
-          <input
-            className="bp-input mt-1.5"
-            value={lineup.leader ?? ""}
-            onChange={(e) => patch({ leader: e.target.value })}
-            placeholder="Who leads this set"
           />
         </label>
         <label className="block">
@@ -254,6 +289,22 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
             }
           />
         </label>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="bp-label">Who is serving</p>
+        {lineup.leader && (
+          <p className="text-bp-muted text-[11px] tracking-widest uppercase">
+            led by <span className="text-bp-section">{lineup.leader}</span>
+          </p>
+        )}
+      </div>
+      <div className="mb-6">
+        <TeamAssign
+          members={team}
+          assignments={assignments}
+          onChange={setAssignments}
+        />
       </div>
 
       <div className="bp-frame relative mb-6 p-4">
@@ -304,8 +355,35 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
       )}
 
       <div className="grid gap-4">
-        {lineup.entries.map((entry, i) => (
+        {lineup.entries.map((entry, i) => {
+          const recent = entry.song.id
+            ? recentlySung[entry.song.id]
+            : undefined;
+          return (
           <div key={`${entry.song.id}-${i}`} className="bp-frame p-4">
+            {/* A margin note, not an alert box: one rule down the side, the way a
+                drawing flags an annotation. Sits above the song so the clash is
+                visible while reordering. */}
+            {recent && (
+              <div className="mb-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 border-l-2 border-[var(--color-bp-warn)] pl-3">
+                <span className="text-[10px] font-semibold tracking-[0.2em] text-[var(--color-bp-warn)] uppercase">
+                  Already sung
+                </span>
+                <span className="text-bp-muted text-[11px]">
+                  {recent.daysAgo} {recent.daysAgo === 1 ? "day" : "days"}{" "}
+                  before this service, in{" "}
+                  <Link
+                    href={`/lineups/${recent.lineupId}`}
+                    className="bp-link"
+                  >
+                    {recent.lineupName}
+                  </Link>
+                  {recent.leader && (
+                    <span className="text-bp-section"> - {recent.leader}</span>
+                  )}
+                </span>
+              </div>
+            )}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-baseline gap-3">
                 <span className="text-bp-accent-dim text-[13px]">
@@ -371,8 +449,53 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
               )}
             />
           </div>
-        ))}
+          );
+        })}
       </div>
+
+      <ConfirmDialog
+        open={pending !== null}
+        label="Already sung"
+        title={`"${pending?.song.title ?? ""}" was sung recently`}
+        confirmText="ADD ANYWAY"
+        cancelText="DON'T ADD"
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          if (pending) commitAdd(pending.song);
+          setPending(null);
+        }}
+      >
+        {pending && (
+          <>
+            {/* Read as annotations on a drawing: label left, value right. */}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+              <dt className="bp-label self-center">Last sung</dt>
+              <dd className="text-bp-danger text-right font-semibold tabular-nums">
+                {pending.recent.daysAgo}{" "}
+                {pending.recent.daysAgo === 1 ? "day" : "days"} before
+              </dd>
+
+              <dt className="bp-label self-center">In set</dt>
+              <dd className="text-bp-text truncate text-right">
+                {pending.recent.lineupName}
+              </dd>
+
+              {pending.recent.leader && (
+                <>
+                  <dt className="bp-label self-center">Led by</dt>
+                  <dd className="text-bp-section truncate text-right">
+                    {pending.recent.leader}
+                  </dd>
+                </>
+              )}
+            </dl>
+
+            <p className="text-bp-muted border-bp-line-soft mt-4 border-t pt-3 text-[12px]">
+              The team avoids repeating a song within {REPEAT_WINDOW_DAYS} days.
+            </p>
+          </>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -7,6 +7,7 @@ const NAV = [
   { href: "/", label: "DASHBOARD" },
   { href: "/songs", label: "SONGS" },
   { href: "/lineups", label: "LINEUPS" },
+  { href: "/team", label: "TEAM" },
 ];
 
 export default function AppHeader() {

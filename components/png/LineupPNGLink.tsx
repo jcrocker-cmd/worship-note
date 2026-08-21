@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { pdf } from "@react-pdf/renderer";
 import LineupPDF from "@/components/pdf/LineupPDF";
-import { lineupSlug } from "@/lib/lineupLayout";
+import { lineupFileName } from "@/lib/lineupLayout";
 import { errorMessage } from "@/lib/errors";
 import type { Lineup } from "@/lib/types";
 
@@ -75,7 +75,7 @@ export default function LineupPNGLink({ lineup }: { lineup: Lineup }) {
         const url = URL.createObjectURL(png);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `${lineupSlug(lineup.name)}.png`;
+        a.download = `${lineupFileName(lineup.name, lineup.leader ?? "", lineup.date)}.png`;
         a.click();
         URL.revokeObjectURL(url);
       } finally {

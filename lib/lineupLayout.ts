@@ -68,12 +68,36 @@ export function formatLineupDate(date: string): string {
   });
 }
 
-/** Filename stem shared by both exports. */
-export function lineupSlug(name: string): string {
-  return (
-    name
-      .trim()
-      .replace(/[^a-z0-9]+/gi, "-")
-      .replace(/^-|-$/g, "") || "lineup"
-  );
+/** Characters Windows, macOS and Linux all refuse inside a filename. */
+const ILLEGAL_IN_FILENAME = /[\\/:*?"<>|]/g;
+
+/**
+ * Filename stem shared by both exports, e.g.
+ *   "Sunday Worship - John Christian (21-08-2026)"
+ *
+ * The date follows the viewer's own locale order, so it reads the way dates
+ * read everywhere else on their machine. Slashes become hyphens because a
+ * filename cannot contain one — it would be taken as a folder separator.
+ */
+export function lineupFileName(
+  name: string,
+  leader: string,
+  date: string,
+  locale?: string,
+): string {
+  const parsed = new Date(date);
+  const when = isNaN(parsed.getTime())
+    ? ""
+    : parsed
+        .toLocaleDateString(locale, {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+        })
+        .replace(/\//g, "-");
+
+  const who = leader.trim() ? ` - ${leader.trim()}` : "";
+  const stem = `${name.trim() || "Lineup"}${who}${when ? ` (${when})` : ""}`;
+
+  return stem.replace(ILLEGAL_IN_FILENAME, "-").replace(/\s+/g, " ").trim();
 }

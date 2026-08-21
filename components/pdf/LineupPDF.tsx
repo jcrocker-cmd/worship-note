@@ -23,9 +23,28 @@ const A4_WIDTH = 595.28; // pt — fixed. Only the height grows.
 const PAD = 32; // page padding, each side
 const HEADER_H = 26; // lineup header bar + its bottom margin
 const LEADER_BLOCK_H = 28; // the "LED BY …" line, only when a leader is set
-const TITLE_BLOCK_H = 72; // index + title + artist + key/time boxes + margins
-const SECTION_LABEL_H = 13; // section name + its margin
-const ROW_H = 14.25; // chord row: fontSize 9.5 * lineHeight 1.5
+const TITLE_SIZE = 20; // song title
+const TITLE_LINE_H = TITLE_SIZE * 1.2;
+/** index + artist + the row's bottom margin, WITHOUT the title lines. */
+const TITLE_BLOCK_BASE = 45;
+/** TIME + KEY side by side; the title row can never be shorter than these. */
+const BADGES_H = 39;
+/**
+ * Width reserved for the badges + the gap beside them. Deliberately larger than
+ * they actually measure (~96pt) so titleBlockHeight predicts a wrap a character
+ * or two EARLY. Erring early adds a few points of white space; erring late
+ * pushes the last song onto a second page.
+ */
+const BADGES_W = 130;
+/**
+ * Courier advances 0.6em per character, so this is exact rather than a guess.
+ * A long title wraps, and an unmeasured extra line spills onto a second page.
+ */
+const TITLE_CHARS_PER_LINE = Math.floor(
+  (A4_WIDTH - PAD * 2 - BADGES_W) / (TITLE_SIZE * 0.6),
+);
+const SECTION_LABEL_H = 16; // section name (9pt) + its margin
+const ROW_H = 17.25; // chord row: fontSize 11.5 * lineHeight 1.5
 const SECTION_GAP = 12; // section marginBottom
 const SONG_GAP = 30; // separator rule + spacing between songs
 const FOOTER_H = 26;
@@ -69,10 +88,12 @@ const s = StyleSheet.create({
     alignItems: "flex-start",
     marginBottom: 16,
   },
+  // flex:1 makes a long title WRAP at the badges instead of running under them.
+  titleText: { flex: 1, paddingRight: 20 },
   index: { fontSize: 8, color: "#9db3bf", marginBottom: 3, letterSpacing: 1.2 },
-  title: { fontSize: 20, fontFamily: "Courier-Bold", color: "#0a0f14" },
+  title: { fontSize: TITLE_SIZE, fontFamily: "Courier-Bold", color: "#0a0f14" },
   artist: { fontSize: 9, color: "#5c7787", marginTop: 5, letterSpacing: 1.1 },
-  badges: { flexDirection: "row", gap: 7 },
+  badges: { flexDirection: "row", gap: 7, flexShrink: 0 },
   keyBox: {
     borderWidth: 1,
     borderColor: "#3d6b82",
@@ -106,13 +127,13 @@ const s = StyleSheet.create({
   column: { flex: 1 },
   section: { marginBottom: SECTION_GAP },
   sectionName: {
-    fontSize: 7.5,
+    fontSize: 9,
     fontFamily: "Courier-Bold",
     color: "#4a7085",
     letterSpacing: 1.6,
-    marginBottom: 4,
+    marginBottom: 5,
   },
-  row: { fontSize: 9.5, color: "#12222b", lineHeight: 1.5 },
+  row: { fontSize: 11.5, color: "#12222b", lineHeight: 1.5 },
 
   footer: {
     flexDirection: "row",
@@ -147,10 +168,19 @@ function columnHeight(sections: Section[]): number {
  * Deliberately rounds up: overshooting adds white space at the bottom, whereas
  * undershooting would spill onto a second page.
  */
+/** Long titles wrap; the row is also never shorter than the TIME/KEY boxes. */
+function titleBlockHeight(title: string): number {
+  const lines = Math.max(1, Math.ceil(title.length / TITLE_CHARS_PER_LINE));
+  return Math.max(TITLE_BLOCK_BASE + lines * TITLE_LINE_H, BADGES_H + 16);
+}
+
 function documentHeight(blocks: Block[], hasLeader: boolean): number {
   const body = blocks.reduce(
     (h, b) =>
-      h + TITLE_BLOCK_H + Math.max(columnHeight(b.left), columnHeight(b.right)) + SONG_GAP,
+      h +
+      titleBlockHeight(b.title) +
+      Math.max(columnHeight(b.left), columnHeight(b.right)) +
+      SONG_GAP,
     0,
   );
   const total =
@@ -186,7 +216,7 @@ export default function LineupPDF({ lineup }: { lineup: Lineup }) {
   const count = blocks.length;
 
   return (
-    <Document title={lineup.name} author="Worship Note Mark I">
+    <Document title={lineup.name} author="Worship Note Mark II">
       <Page size={[A4_WIDTH, height]} style={s.page}>
         <View style={s.headerRow}>
           <Text style={s.setLabel}>
@@ -203,7 +233,7 @@ export default function LineupPDF({ lineup }: { lineup: Lineup }) {
           <View key={i} style={s.song}>
             {i > 0 && <View style={s.songDivider} />}
             <View style={s.titleRow}>
-              <View>
+              <View style={s.titleText}>
                 <Text style={s.index}>
                   {String(i + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}
                 </Text>

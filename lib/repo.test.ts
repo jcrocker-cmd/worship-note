@@ -18,6 +18,7 @@ import {
   deleteSong,
   getDashboard,
   getLineup,
+  getRecentlySung,
   getSong,
   listLineups,
   listSongs,
@@ -488,5 +489,116 @@ describe("same-date tie-breaks", () => {
       "Two",
       "One",
     ]);
+  });
+});
+
+describe("getRecentlySung", () => {
+  const at = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString();
+
+  async function setup() {
+    const song = await createSong(db, OCEANS);
+    const other = await createSong(db, { ...OCEANS, title: "Other" });
+    // The set being edited, dated today.
+    const target = await createLineup(db, {
+      name: "This Sunday",
+      date: at(0),
+      leader: "",
+      entries: [],
+    });
+    return { song, other, targetId: target!.id! };
+  }
+
+  const past = (songId: number, days: number, name = "Earlier", leader = "") =>
+    createLineup(db, {
+      name,
+      date: at(-days),
+      leader,
+      entries: [{ songId, key: "G" }],
+    });
+
+  it("flags a song sung inside the window, with who led it", async () => {
+    const { song, targetId } = await setup();
+    await past(song.id!, 12, "Two Sundays Ago", "Rina");
+
+    const out = await getRecentlySung(db, targetId);
+    expect(out[song.id!]).toMatchObject({
+      lineupName: "Two Sundays Ago",
+      leader: "Rina",
+      daysAgo: 12,
+    });
+  });
+
+  it("returns an empty leader when none was recorded", async () => {
+    const { song, targetId } = await setup();
+    await past(song.id!, 3, "No leader set");
+    const out = await getRecentlySung(db, targetId);
+    expect(out[song.id!].leader).toBe("");
+  });
+
+  it("ignores a song sung outside the window", async () => {
+    const { song, targetId } = await setup();
+    await past(song.id!, 45);
+
+    expect(await getRecentlySung(db, targetId)).toEqual({});
+  });
+
+  it("treats the boundary day as inside the window", async () => {
+    const { song, targetId } = await setup();
+    await past(song.id!, 30);
+
+    const out = await getRecentlySung(db, targetId);
+    expect(out[song.id!]).toBeDefined();
+    expect(out[song.id!].daysAgo).toBe(30);
+  });
+
+  it("reports the most recent use when there are several", async () => {
+    const { song, targetId } = await setup();
+    await past(song.id!, 28, "Older");
+    await past(song.id!, 7, "Most recent");
+
+    const out = await getRecentlySung(db, targetId);
+    expect(out[song.id!].lineupName).toBe("Most recent");
+    expect(out[song.id!].daysAgo).toBe(7);
+  });
+
+  it("never flags the lineup being edited against itself", async () => {
+    const song = await createSong(db, OCEANS);
+    const target = await createLineup(db, {
+      name: "This Sunday",
+      date: at(0),
+      leader: "",
+      entries: [{ songId: song.id!, key: "G" }],
+    });
+
+    expect(await getRecentlySung(db, target!.id!)).toEqual({});
+  });
+
+  // The rule is about what was already sung, not what is booked next.
+  it("ignores a song scheduled for a FUTURE service", async () => {
+    const { song, targetId } = await setup();
+    await createLineup(db, {
+      name: "Next month",
+      date: at(14),
+      leader: "",
+      entries: [{ songId: song.id!, key: "G" }],
+    });
+
+    expect(await getRecentlySung(db, targetId)).toEqual({});
+  });
+
+  it("keys every recently sung song separately", async () => {
+    const { song, other, targetId } = await setup();
+    await past(song.id!, 5, "A");
+    await past(other.id!, 9, "B");
+
+    const out = await getRecentlySung(db, targetId);
+    expect(Object.keys(out).map(Number).sort()).toEqual(
+      [song.id!, other.id!].sort(),
+    );
+  });
+
+  it("returns nothing for a lineup that does not exist", async () => {
+    expect(await getRecentlySung(db, 9999)).toEqual({});
   });
 });
