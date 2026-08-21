@@ -8,7 +8,7 @@ import { renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
 import LineupPDF from "./LineupPDF";
 import type { Lineup, Song } from "@/lib/types";
 
-const A4_WIDTH = 595.28;
+const PAGE_WIDTH = 294; // pt — deliberately narrow, see the note above
 
 function song(title: string, sectionCount = 4, rowsEach = 4): Song {
   return {
@@ -66,13 +66,13 @@ describe("LineupPDF", () => {
     expect(boxes).toHaveLength(1);
   }, 180_000);
 
-  it("holds A4 width constant regardless of song count", async () => {
+  it("holds the page width constant regardless of song count", async () => {
     const one = await render(lineup([song("Alpha")]));
     const ten = await render(
       lineup(Array.from({ length: 10 }, (_, i) => song(`Song ${i}`))),
     );
-    expect(one.boxes[0].width).toBeCloseTo(A4_WIDTH, 1);
-    expect(ten.boxes[0].width).toBeCloseTo(A4_WIDTH, 1);
+    expect(one.boxes[0].width).toBeCloseTo(PAGE_WIDTH, 1);
+    expect(ten.boxes[0].width).toBeCloseTo(PAGE_WIDTH, 1);
   }, 120_000);
 
   it("grows in height as songs are added", async () => {

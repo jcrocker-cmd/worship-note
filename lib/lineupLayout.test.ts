@@ -3,7 +3,7 @@
  * matching — which is exactly the bug extracting it was meant to prevent.
  */
 import { describe, it, expect } from "vitest";
-import { buildBlocks, lineupSlug, splitColumns } from "./lineupLayout";
+import { buildBlocks, lineupSlug } from "./lineupLayout";
 import type { Lineup, Section, Song } from "./types";
 
 const sec = (name: string, rows: number): Section => ({
@@ -33,47 +33,12 @@ function lineup(entries: Lineup["entries"]): Lineup {
   };
 }
 
-describe("splitColumns", () => {
-  it("keeps every section whole — never splits one across columns", () => {
-    const sections = [sec("A", 4), sec("B", 4), sec("C", 4), sec("D", 4)];
-    const [left, right] = splitColumns(sections);
-    expect([...left, ...right]).toEqual(sections);
-  });
-
-  it("puts a lone section in the left column", () => {
-    const [left, right] = splitColumns([sec("Only", 3)]);
-    expect(left).toHaveLength(1);
-    expect(right).toHaveLength(0);
-  });
-
-  it("balances roughly evenly", () => {
-    const [left, right] = splitColumns([
-      sec("A", 4),
-      sec("B", 4),
-      sec("C", 4),
-      sec("D", 4),
-    ]);
-    expect(left).toHaveLength(2);
-    expect(right).toHaveLength(2);
-  });
-
-  it("handles an empty section list", () => {
-    expect(splitColumns([])).toEqual([[], []]);
-  });
-
-  it("never loses a section, whatever the shape", () => {
-    const sections = [sec("A", 1), sec("B", 9), sec("C", 1), sec("D", 1)];
-    const [left, right] = splitColumns(sections);
-    expect(left.length + right.length).toBe(4);
-  });
-});
-
 describe("buildBlocks", () => {
   it("transposes each song into its lineup key", () => {
     const [block] = buildBlocks(lineup([{ song: song(), key: "A" }]));
     expect(block.key).toBe("A");
-    // G -> A is +2, and the columns come back already split.
-    expect([...block.left, ...block.right][0].rows[0]).toBe("A    E    F#m  D");
+    // G -> A is +2, in one flat list — the export is single column.
+    expect(block.sections[0].rows[0]).toBe("A    E    F#m  D");
   });
 
   it("falls back to the song's own key when no override is set", () => {
@@ -121,5 +86,26 @@ describe("lineupSlug", () => {
     expect(lineupSlug("")).toBe("lineup");
     expect(lineupSlug("   ")).toBe("lineup");
     expect(lineupSlug("!!!")).toBe("lineup");
+  });
+});
+
+describe("single-column output", () => {
+  it("keeps every section, in the song's own order", () => {
+    const s = song({
+      sections: [sec("Intro", 1), sec("Verse", 2), sec("Chorus", 2)],
+    });
+    const [block] = buildBlocks(lineup([{ song: s, key: "G" }]));
+    expect(block.sections.map((x) => x.name)).toEqual([
+      "Intro",
+      "Verse",
+      "Chorus",
+    ]);
+  });
+
+  it("handles a song with no sections", () => {
+    const [block] = buildBlocks(
+      lineup([{ song: song({ sections: [] }), key: "G" }]),
+    );
+    expect(block.sections).toEqual([]);
   });
 });
