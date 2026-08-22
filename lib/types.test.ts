@@ -30,7 +30,7 @@ describe("canonicalSectionName", () => {
 
   it("returns null for names it does not know, so they are preserved", () => {
     expect(canonicalSectionName("Verse 1")).toBeNull();
-    expect(canonicalSectionName("Instrumental")).toBeNull();
+    expect(canonicalSectionName("Interlude")).toBeNull();
     expect(canonicalSectionName("")).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ export const SECTION_NAMES = [
   "PRE CHORUS",
   "CHORUS",
   "BRIDGE",
+  "INSTRUMENTAL",
   "ENDING",
 ] as const;
 
