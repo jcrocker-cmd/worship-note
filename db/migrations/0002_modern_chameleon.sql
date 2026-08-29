@@ -1,0 +1,1 @@
+ALTER TABLE `lineup_entries` ADD `change_key` text;

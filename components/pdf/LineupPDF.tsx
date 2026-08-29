@@ -133,6 +133,14 @@ const s = StyleSheet.create({
     letterSpacing: 1.6,
     marginBottom: 5,
   },
+  // Darker and heavier than the section name it sits beside: this is the one
+  // label a player has to catch mid-song, at volume, from a stand.
+  keyChange: {
+    fontSize: 9,
+    fontFamily: "Courier-Bold",
+    color: "#1d6a94",
+    letterSpacing: 1.6,
+  },
   row: { fontSize: 11.5, color: "#12222b", lineHeight: 1.5 },
 
   footer: {
@@ -194,7 +202,14 @@ function Column({ sections }: { sections: Section[] }) {
       {sections.map((section, i) => (
         <View key={i} style={s.section} wrap={false}>
           {section.name !== "" && (
-            <Text style={s.sectionName}>{section.name.toUpperCase()}</Text>
+            <Text style={s.sectionName}>
+              {section.name.toUpperCase()}
+              {section.keyChange && (
+                <Text style={s.keyChange}>
+                  {`  ▸ KEY CHANGE · ${section.keyChange}`}
+                </Text>
+              )}
+            </Text>
           )}
           {section.rows.map((row, j) => (
             <Text key={j} style={s.row}>

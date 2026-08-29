@@ -9,6 +9,8 @@ import ChartView from "@/components/chart/ChartView";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import TeamAssign from "@/components/lineup/TeamAssign";
 import { transposeSections } from "@/lib/chords";
+import { applyChangeKey } from "@/lib/lineupLayout";
+import ChangeKeyPicker from "@/components/lineup/ChangeKeyPicker";
 import { errorMessage } from "@/lib/errors";
 import { readJson } from "@/lib/apiClient";
 import {
@@ -441,11 +443,22 @@ export default function LineupBuilder({ lineupId }: { lineupId: string }) {
               </div>
             </div>
 
+            <ChangeKeyPicker
+              sections={entry.song.sections}
+              entryKey={entry.key || entry.song.originalKey}
+              value={entry.changeKey}
+              onChange={(changeKey) => patchEntry(i, { changeKey })}
+            />
+
             <ChartView
-              sections={transposeSections(
-                entry.song.sections,
+              sections={applyChangeKey(
+                transposeSections(
+                  entry.song.sections,
+                  entry.song.originalKey,
+                  entry.key || entry.song.originalKey,
+                ),
                 entry.song.originalKey,
-                entry.key || entry.song.originalKey,
+                entry.changeKey,
               )}
             />
           </div>

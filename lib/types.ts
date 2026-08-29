@@ -41,6 +41,11 @@ export function canonicalSectionName(name: string): string | null {
 export interface Section {
   name: string;
   rows: string[];
+  /**
+   * Set only on the repeated block a change key produces, and only ever by the
+   * layout — never stored on a song. Holds the new key so the chart can flag it.
+   */
+  keyChange?: string;
 }
 
 export interface Song {
@@ -55,10 +60,28 @@ export interface Song {
   updatedAt?: string;
 }
 
+/**
+ * The last-chorus lift: a section sung again in a higher key. Additive — the
+ * song still runs in the entry's own key, then this block repeats after it.
+ */
+export interface ChangeKey {
+  /** The new key the repeated block is sung in. */
+  key: string;
+  /** Which of the song's sections come back. Matched by name. */
+  sections: string[];
+  /**
+   * Name of the section the block is printed after. Empty means the end of the
+   * song, which is where a lift almost always goes.
+   */
+  after: string;
+}
+
 export interface LineupEntry {
   song: Song;
   /** Target key for this lineup only. */
   key: string;
+  /** Absent unless the leader asked for a lift on this song. */
+  changeKey?: ChangeKey | null;
 }
 
 export interface Lineup {
@@ -194,3 +217,21 @@ export interface RotationEntry {
 
 /** Rotation for every role, each list ordered longest-waiting first. */
 export type Rotation = Record<string, RotationEntry[]>;
+
+/**
+ * How long a song has been resting. The song-side twin of RotationEntry: the
+ * 30-day repeat warning only says "too soon", this says "this one is due".
+ */
+export interface SongRest {
+  songId: number;
+  title: string;
+  artist: string;
+  originalKey: string;
+  timeSignature: string;
+  /** ISO date of the last service it was sung at, or null if never. */
+  lastSung: string | null;
+  /** Whole calendar days since that service. Null when never sung. */
+  daysSince: number | null;
+  /** How many services it has been sung at, all time. */
+  timesSung: number;
+}

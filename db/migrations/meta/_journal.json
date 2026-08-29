@@ -15,6 +15,13 @@
       "when": 1787288381029,
       "tag": "0001_married_sentinel",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787557081878,
+      "tag": "0002_modern_chameleon",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,12 @@
  * matching — which is exactly the bug extracting it was meant to prevent.
  */
 import { describe, it, expect } from "vitest";
-import { buildBlocks, lineupFileName, splitColumns } from "./lineupLayout";
+import {
+  applyChangeKey,
+  buildBlocks,
+  lineupFileName,
+  splitColumns,
+} from "./lineupLayout";
 import type { Lineup, Section, Song } from "./types";
 
 const sec = (name: string, rows: number): Section => ({
@@ -167,3 +172,106 @@ describe("lineupFileName", () => {
   });
 });
 
+describe("applyChangeKey", () => {
+  const song = [
+    { name: "VERSE", rows: ["G  D"] },
+    { name: "CHORUS", rows: ["C  G", "D  Em"] },
+    { name: "BRIDGE", rows: ["Em C"] },
+  ];
+
+  it("leaves the song alone when there is no change key", () => {
+    expect(applyChangeKey(song, "G", null)).toEqual(song);
+    expect(applyChangeKey(song, "G", undefined)).toEqual(song);
+  });
+
+  it("repeats the chosen section at the end, in the new key", () => {
+    const out = applyChangeKey(song, "G", {
+      key: "A",
+      sections: ["CHORUS"],
+      after: "",
+    });
+
+    expect(out.map((x: Section) => x.name)).toEqual([
+      "VERSE",
+      "CHORUS",
+      "BRIDGE",
+      "CHORUS",
+    ]);
+    // Up two semitones from the song's own key, not from anywhere else.
+    expect(out[3].rows).toEqual(["D  A", "E  F#m"]);
+    expect(out[3].keyChange).toBe("A");
+    // The original chorus is untouched.
+    expect(out[1].keyChange).toBeUndefined();
+  });
+
+  it("transposes from the song's key, never through the set key", () => {
+    // Song in G, printed in D, lift in E. The lift must be G→E, not D→E.
+    const inD = [{ name: "CHORUS", rows: ["G"] }];
+    const out = applyChangeKey(inD, "G", {
+      key: "E",
+      sections: ["CHORUS"],
+      after: "",
+    });
+    expect(out[1].rows).toEqual(["E"]);
+  });
+
+  it("places the block after a named section", () => {
+    const out = applyChangeKey(song, "G", {
+      key: "A",
+      sections: ["CHORUS"],
+      after: "CHORUS",
+    });
+    expect(out.map((x: Section) => x.name)).toEqual([
+      "VERSE",
+      "CHORUS",
+      "CHORUS",
+      "BRIDGE",
+    ]);
+  });
+
+  it("takes several sections, in the song's own order", () => {
+    const out = applyChangeKey(song, "G", {
+      key: "A",
+      sections: ["BRIDGE", "CHORUS"],
+      after: "",
+    });
+    expect(out.map((x: Section) => x.name)).toEqual([
+      "VERSE",
+      "CHORUS",
+      "BRIDGE",
+      "CHORUS",
+      "BRIDGE",
+    ]);
+  });
+
+  it("brings back every copy of a repeated section name", () => {
+    const twoVerses = [
+      { name: "VERSE", rows: ["G"] },
+      { name: "VERSE", rows: ["D"] },
+    ];
+    const out = applyChangeKey(twoVerses, "G", {
+      key: "A",
+      sections: ["VERSE"],
+      after: "",
+    });
+    expect(out).toHaveLength(4);
+  });
+
+  it("does nothing when the song no longer has that section", () => {
+    const out = applyChangeKey(song, "G", {
+      key: "A",
+      sections: ["ENDING"],
+      after: "",
+    });
+    expect(out).toEqual(song);
+  });
+
+  it("falls back to the end when the placement section is gone", () => {
+    const out = applyChangeKey(song, "G", {
+      key: "A",
+      sections: ["CHORUS"],
+      after: "ENDING",
+    });
+    expect(out[3].name).toBe("CHORUS");
+  });
+});

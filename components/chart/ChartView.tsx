@@ -23,7 +23,17 @@ export default function ChartView({ sections }: Props) {
       <div className="[column-fill:balance] gap-9 sm:columns-2">
         {sections.map((section, i) => (
           <div key={i} className="mb-5 break-inside-avoid">
-            {section.name && <div className="bp-section-name">{section.name}</div>}
+            {section.name && (
+              <div className="bp-section-name">
+                {section.name}
+                {/* The lift, flagged the same way the printed chart flags it. */}
+                {section.keyChange && (
+                  <span className="text-bp-accent ml-2">
+                    ▸ KEY CHANGE · {section.keyChange}
+                  </span>
+                )}
+              </div>
+            )}
             {section.rows.map((row, j) => (
               <div key={j} className="bp-row">
                 {row || " "}

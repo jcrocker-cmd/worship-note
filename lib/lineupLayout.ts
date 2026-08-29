@@ -1,5 +1,5 @@
 import { transposeSections } from "@/lib/chords";
-import type { Lineup, Section } from "@/lib/types";
+import type { ChangeKey, Lineup, Section } from "@/lib/types";
 
 /**
  * Layout shared by both exporters. The PDF and the PNG must lay songs out
@@ -42,12 +42,57 @@ export function splitColumns(sections: Section[]): [Section[], Section[]] {
   return [left, right];
 }
 
+/**
+ * Splice in the change key block — the last-chorus lift.
+ *
+ * The repeated sections are transposed from the song's ORIGINAL key, not from
+ * the key the set is running in, so the interval is computed once and never
+ * chained through an intermediate key.
+ *
+ * Done here, before anything draws, so the column split, the page height, the
+ * PDF and the PNG all see it as an ordinary run of sections and need no
+ * knowledge of change keys at all.
+ */
+export function applyChangeKey(
+  sections: Section[],
+  originalKey: string,
+  change: ChangeKey | null | undefined,
+): Section[] {
+  if (!change || change.sections.length === 0) return sections;
+
+  const wanted = new Set(change.sections.map((n) => n.toUpperCase()));
+  const repeated = sections.filter((sec) =>
+    wanted.has(sec.name.trim().toUpperCase()),
+  );
+  // Asking for a section the song no longer has is a no-op, never an error —
+  // the song can be edited long after the lineup was built.
+  if (repeated.length === 0) return sections;
+
+  const lifted = transposeSections(repeated, originalKey, change.key).map(
+    (sec) => ({ ...sec, keyChange: change.key }),
+  );
+
+  const after = change.after.trim().toUpperCase();
+  const at = after
+    ? sections.findIndex((sec) => sec.name.trim().toUpperCase() === after)
+    : -1;
+  // No placement, or one naming a section that is gone: print it at the end,
+  // which is where a lift almost always goes anyway.
+  if (at === -1) return [...sections, ...lifted];
+
+  return [...sections.slice(0, at + 1), ...lifted, ...sections.slice(at + 1)];
+}
+
 /** Transpose every song into its lineup key and pre-split it into columns. */
 export function buildBlocks(lineup: Lineup): Block[] {
   return lineup.entries.map((entry) => {
     const key = entry.key || entry.song.originalKey;
     const [left, right] = splitColumns(
-      transposeSections(entry.song.sections, entry.song.originalKey, key),
+      applyChangeKey(
+        transposeSections(entry.song.sections, entry.song.originalKey, key),
+        entry.song.originalKey,
+        entry.changeKey,
+      ),
     );
     return {
       key,

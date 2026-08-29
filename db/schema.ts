@@ -66,6 +66,16 @@ export const lineupEntries = sqliteTable(
     position: integer("position").notNull(),
     /** Target key for this lineup only — the song's own key is never touched. */
     key: text("key").notNull().default(""),
+    /**
+     * The change key block: {key, sections, after}, or null when the song runs
+     * in one key. JSON rather than its own table for the same reason sections
+     * are — it is only ever read and written with the entry.
+     */
+    changeKey: text("change_key", { mode: "json" }).$type<{
+      key: string;
+      sections: string[];
+      after: string;
+    } | null>(),
   },
   (t) => [index("lineup_entries_lineup_idx").on(t.lineupId, t.position)],
 );

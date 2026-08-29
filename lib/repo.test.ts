@@ -19,9 +19,11 @@ import {
   getDashboard,
   getLineup,
   getRecentlySung,
+  getSongRest,
   getSong,
   listLineups,
   listSongs,
+  normaliseChangeKey,
   normaliseLineup,
   normaliseSong,
   updateLineup,
@@ -46,13 +48,20 @@ beforeEach(async () => {
   client = createClient({ url: ":memory:" });
   // Same SQL D1 will run — not a hand-written copy that could drift.
   const dir = path.join(process.cwd(), "db", "migrations");
-  const file = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()[0];
-  const sqlText = fs.readFileSync(path.join(dir, file), "utf8");
+  // Every migration, in order — the numeric prefix is what sorts them. Taking
+  // only the first silently pinned these tests to the original schema.
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
 
   await client.execute("PRAGMA foreign_keys = ON");
-  for (const stmt of sqlText.split("--> statement-breakpoint")) {
-    const trimmed = stmt.trim();
-    if (trimmed) await client.execute(trimmed);
+  for (const file of files) {
+    const sqlText = fs.readFileSync(path.join(dir, file), "utf8");
+    for (const stmt of sqlText.split("--> statement-breakpoint")) {
+      const trimmed = stmt.trim();
+      if (trimmed) await client.execute(trimmed);
+    }
   }
   db = drizzle(client, { schema }) as unknown as Db;
 });
@@ -368,8 +377,8 @@ describe("normaliseLineup", () => {
       entries: [{ song: { id: 3 }, key: "G" }, { song: 7, key: "A" }],
     });
     expect(out?.entries).toEqual([
-      { songId: 3, key: "G" },
-      { songId: 7, key: "A" },
+      { songId: 3, key: "G", changeKey: null },
+      { songId: 7, key: "A", changeKey: null },
     ]);
   });
 
@@ -378,7 +387,7 @@ describe("normaliseLineup", () => {
       name: "Broken",
       entries: [{ song: null, key: "G" }, { song: { id: 5 }, key: "A" }],
     });
-    expect(out?.entries).toEqual([{ songId: 5, key: "A" }]);
+    expect(out?.entries).toEqual([{ songId: 5, key: "A", changeKey: null }]);
   });
 
   it("requires a name", () => {
@@ -600,5 +609,171 @@ describe("getRecentlySung", () => {
 
   it("returns nothing for a lineup that does not exist", async () => {
     expect(await getRecentlySung(db, 9999)).toEqual({});
+  });
+});
+
+describe("getSongRest", () => {
+  const at = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString();
+
+  const sing = async (songId: number, days: number) => {
+    const set = await createLineup(db, {
+      name: "Service",
+      date: at(days),
+      leader: "",
+      entries: [{ songId, key: "G" }],
+    });
+    return set!;
+  };
+
+  it("puts a song nobody has sung above every song that has been", async () => {
+    const old = await createSong(db, { ...OCEANS, title: "Old" });
+    await createSong(db, { ...OCEANS, title: "Fresh" });
+    await sing(old.id!, -200);
+
+    const rest = await getSongRest(db);
+    expect(rest.map((r) => r.title)).toEqual(["Fresh", "Old"]);
+    expect(rest[0].lastSung).toBeNull();
+    expect(rest[0].daysSince).toBeNull();
+    expect(rest[0].timesSung).toBe(0);
+  });
+
+  it("orders longest rested first", async () => {
+    const a = await createSong(db, { ...OCEANS, title: "A" });
+    const b = await createSong(db, { ...OCEANS, title: "B" });
+    const c = await createSong(db, { ...OCEANS, title: "C" });
+    await sing(a.id!, -10);
+    await sing(b.id!, -120);
+    await sing(c.id!, -60);
+
+    const rest = await getSongRest(db);
+    expect(rest.map((r) => r.title)).toEqual(["B", "C", "A"]);
+    expect(rest[0].daysSince).toBe(120);
+    expect(rest[2].daysSince).toBe(10);
+  });
+
+  it("reports the most recent service, not the first", async () => {
+    const song = await createSong(db, OCEANS);
+    await sing(song.id!, -300);
+    await sing(song.id!, -14);
+
+    const [rest] = await getSongRest(db);
+    expect(rest.daysSince).toBe(14);
+    expect(rest.timesSung).toBe(2);
+  });
+
+  it("counts one service once, even when a song sits in it twice", async () => {
+    const song = await createSong(db, OCEANS);
+    await createLineup(db, {
+      name: "Two keys",
+      date: at(-30),
+      leader: "",
+      entries: [
+        { songId: song.id!, key: "G" },
+        { songId: song.id!, key: "A" },
+      ],
+    });
+
+    const [rest] = await getSongRest(db);
+    expect(rest.timesSung).toBe(1);
+  });
+
+  it("breaks exact ties by title so the order is stable", async () => {
+    const z = await createSong(db, { ...OCEANS, title: "Zion" });
+    const a = await createSong(db, { ...OCEANS, title: "Abide" });
+    const set = await sing(z.id!, -45);
+    await db
+      .insert(lineupEntries)
+      .values({ lineupId: set.id!, songId: a.id!, position: 1, key: "G" });
+
+    const rest = await getSongRest(db);
+    expect(rest.map((r) => r.title)).toEqual(["Abide", "Zion"]);
+  });
+
+  it("carries the fields the suggestion list shows", async () => {
+    await createSong(db, OCEANS);
+    const [rest] = await getSongRest(db);
+    expect(rest.artist).toBe("Hillsong United");
+    expect(rest.originalKey).toBe("G");
+    expect(rest.timeSignature).toBe("6/8");
+  });
+});
+
+describe("normaliseChangeKey", () => {
+  it("keeps a usable block", () => {
+    expect(
+      normaliseChangeKey(
+        { key: "E", sections: ["chorus"], after: "bridge" },
+        "D",
+      ),
+    ).toEqual({ key: "E", sections: ["CHORUS"], after: "BRIDGE" });
+  });
+
+  it("drops a block with no sections — that is not a change key", () => {
+    expect(normaliseChangeKey({ key: "E", sections: [] }, "D")).toBeNull();
+  });
+
+  it("drops a change into the key the song already runs in", () => {
+    expect(
+      normaliseChangeKey({ key: "D", sections: ["CHORUS"] }, "D"),
+    ).toBeNull();
+  });
+
+  it("rejects a key that is not a key", () => {
+    expect(
+      normaliseChangeKey({ key: "H", sections: ["CHORUS"] }, "D"),
+    ).toBeNull();
+  });
+
+  it("tolerates missing and malformed blocks", () => {
+    expect(normaliseChangeKey(null, "D")).toBeNull();
+    expect(normaliseChangeKey(undefined, "D")).toBeNull();
+    expect(normaliseChangeKey({}, "D")).toBeNull();
+  });
+
+  it("deduplicates section names", () => {
+    const out = normaliseChangeKey(
+      { key: "E", sections: ["CHORUS", "chorus"], after: "" },
+      "D",
+    );
+    expect(out?.sections).toEqual(["CHORUS"]);
+  });
+});
+
+describe("change key round trip", () => {
+  it("survives save and reload", async () => {
+    const song = await createSong(db, OCEANS);
+    const made = await createLineup(db, {
+      name: "Sunday",
+      date: new Date().toISOString(),
+      leader: "",
+      entries: [
+        {
+          songId: song.id!,
+          key: "D",
+          changeKey: { key: "E", sections: ["CHORUS"], after: "" },
+        },
+      ],
+    });
+
+    const back = await getLineup(db, made!.id!);
+    expect(back!.entries[0].changeKey).toEqual({
+      key: "E",
+      sections: ["CHORUS"],
+      after: "",
+    });
+  });
+
+  it("leaves an entry without one as null", async () => {
+    const song = await createSong(db, OCEANS);
+    const made = await createLineup(db, {
+      name: "Sunday",
+      date: new Date().toISOString(),
+      leader: "",
+      entries: [{ songId: song.id!, key: "D" }],
+    });
+
+    const back = await getLineup(db, made!.id!);
+    expect(back!.entries[0].changeKey).toBeNull();
   });
 });

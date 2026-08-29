@@ -1,9 +1,12 @@
 import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { lineupEntries, lineups, songs } from "@/db/schema";
 import type { Db } from "@/lib/db";
+import { KEYS } from "@/lib/chords";
 import {
   REPEAT_WINDOW_DAYS,
+  type ChangeKey,
   type RecentlySung,
+  type SongRest,
 } from "@/lib/types";
 import type {
   Dashboard,
@@ -58,6 +61,71 @@ export function normaliseSong(body: unknown): SongInput | null {
       rows: Array.isArray(s?.rows) ? s.rows.map((r) => String(r)) : [],
     })),
   };
+}
+
+/** Midnight of the given date, so day counts are calendar days. */
+function startOfDay(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/**
+ * Every song ordered by how long it has been resting — never sung first, then
+ * longest ago. The answer to "what should we sing this week".
+ *
+ * Counted from the lineups on every read, like the team rotation. Nothing is
+ * stored, so a lineup edited after the fact corrects the order by itself.
+ */
+export async function getSongRest(db: Db): Promise<SongRest[]> {
+  const rows = await db
+    .select({
+      songId: songs.id,
+      title: songs.title,
+      artist: songs.artist,
+      originalKey: songs.originalKey,
+      timeSignature: songs.timeSignature,
+      lastSung: sql<number | null>`max(${lineups.date})`,
+      // A song may sit twice in one lineup at different keys; that is still one
+      // service, so count services rather than rows.
+      timesSung: sql<number>`count(distinct ${lineups.id})`,
+    })
+    .from(songs)
+    // Left, so a song nobody has ever picked still appears — those are the
+    // most overdue of all.
+    .leftJoin(lineupEntries, eq(lineupEntries.songId, songs.id))
+    .leftJoin(lineups, eq(lineups.id, lineupEntries.lineupId))
+    .groupBy(songs.id);
+
+  const startOfToday = startOfDay(new Date());
+
+  return rows
+    .map((r) => {
+      // The aggregate comes back as epoch seconds, not a Date.
+      const lastMs = r.lastSung === null ? null : Number(r.lastSung) * 1000;
+      const lastMidnight = lastMs === null ? null : startOfDay(new Date(lastMs));
+      return {
+        songId: r.songId,
+        title: r.title,
+        artist: r.artist,
+        originalKey: r.originalKey,
+        timeSignature: r.timeSignature,
+        lastSung: lastMs === null ? null : new Date(lastMs).toISOString(),
+        daysSince:
+          lastMidnight === null
+            ? null
+            : Math.round((startOfToday - lastMidnight) / 86_400_000),
+        timesSung: Number(r.timesSung),
+      };
+    })
+    // Never sung first, then longest ago. Title breaks exact ties so the order
+    // is stable between loads.
+    .sort((a, b) => {
+      if (a.lastSung === null && b.lastSung === null)
+        return a.title.localeCompare(b.title);
+      if (a.lastSung === null) return -1;
+      if (b.lastSung === null) return 1;
+      if (a.lastSung !== b.lastSung) return a.lastSung < b.lastSung ? -1 : 1;
+      return a.title.localeCompare(b.title);
+    });
 }
 
 export async function listSongs(db: Db): Promise<Song[]> {
@@ -142,7 +210,11 @@ export async function getLineup(db: Db, id: number): Promise<Lineup | null> {
     name: head.name,
     date: head.date.toISOString(),
     leader: head.leader,
-    entries: rows.map((r) => ({ song: toSong(r.song), key: r.entry.key })),
+    entries: rows.map((r) => ({
+      song: toSong(r.song),
+      key: r.entry.key,
+      changeKey: (r.entry.changeKey as ChangeKey | null) ?? null,
+    })),
   };
 }
 
@@ -282,10 +354,40 @@ interface LineupInput {
   name: string;
   date: string;
   leader: string;
-  entries: { songId: number; key: string }[];
+  entries: { songId: number; key: string; changeKey?: ChangeKey | null }[];
 }
 
 /** Shapes a client payload, tolerating entries sent as either an id or a populated song. */
+/**
+ * Shape a change key payload, or null when there isn't a usable one.
+ *
+ * A block with no sections is not a change key, and neither is one in the key
+ * the song is already running in — both are dropped rather than stored as an
+ * empty state the chart would have to special-case later.
+ */
+export function normaliseChangeKey(
+  raw: unknown,
+  entryKey: string,
+): ChangeKey | null {
+  const c = raw as Partial<ChangeKey> | null | undefined;
+  if (!c) return null;
+
+  const key = String(c.key ?? "").trim();
+  if (!(KEYS as readonly string[]).includes(key)) return null;
+  if (key === entryKey) return null;
+
+  const sections = Array.isArray(c.sections)
+    ? [...new Set(c.sections.map((n) => String(n).trim().toUpperCase()))].filter(
+        (n) => n !== "",
+      )
+    : [];
+  if (sections.length === 0) return null;
+
+  // Unknown placement names are kept, not dropped: a song can regain a section
+  // that was deleted, and the block should land back where it was asked for.
+  return { key, sections, after: String(c.after ?? "").trim().toUpperCase() };
+}
+
 export function normaliseLineup(body: unknown): LineupInput | null {
   const b = body as Partial<Lineup> | null;
   if (!b) return null;
@@ -301,7 +403,8 @@ export function normaliseLineup(body: unknown): LineupInput | null {
         typeof raw === "number"
           ? raw
           : Number((raw as { id?: number } | null)?.id);
-      return { songId, key: String(e?.key ?? "") };
+      const key = String(e?.key ?? "");
+      return { songId, key, changeKey: normaliseChangeKey(e?.changeKey, key) };
     })
     .filter((e) => Number.isInteger(e.songId) && e.songId > 0);
 
@@ -363,7 +466,7 @@ export async function deleteLineup(db: Db, id: number): Promise<boolean> {
 async function replaceEntries(
   db: Db,
   lineupId: number,
-  entries: { songId: number; key: string }[],
+  entries: { songId: number; key: string; changeKey?: ChangeKey | null }[],
 ) {
   await db.delete(lineupEntries).where(eq(lineupEntries.lineupId, lineupId));
   if (entries.length === 0) return;
@@ -377,7 +480,13 @@ async function replaceEntries(
 
   const rows = entries
     .filter((e) => valid.has(e.songId))
-    .map((e, i) => ({ lineupId, songId: e.songId, position: i, key: e.key }));
+    .map((e, i) => ({
+      lineupId,
+      songId: e.songId,
+      position: i,
+      key: e.key,
+      changeKey: e.changeKey ?? null,
+    }));
 
   if (rows.length > 0) await db.insert(lineupEntries).values(rows);
 }
