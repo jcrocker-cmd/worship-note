@@ -29,7 +29,7 @@ export default function ChartView({ sections }: Props) {
                 {/* The lift, flagged the same way the printed chart flags it. */}
                 {section.keyChange && (
                   <span className="text-bp-accent ml-2">
-                    ▸ KEY CHANGE · {section.keyChange}
+                    ▸ CHANGE KEY · {section.keyChange}
                   </span>
                 )}
               </div>

@@ -206,7 +206,7 @@ function Column({ sections }: { sections: Section[] }) {
               {section.name.toUpperCase()}
               {section.keyChange && (
                 <Text style={s.keyChange}>
-                  {`  ▸ KEY CHANGE · ${section.keyChange}`}
+                  {`  ▸ CHANGE KEY · ${section.keyChange}`}
                 </Text>
               )}
             </Text>

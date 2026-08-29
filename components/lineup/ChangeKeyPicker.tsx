@@ -67,7 +67,7 @@ export default function ChangeKeyPicker({
           checked={!!value}
           onChange={(e) => enable(e.target.checked)}
         />
-        KEY CHANGE
+        CHANGE KEY
       </label>
 
       {value && (
